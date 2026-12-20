@@ -364,3 +364,47 @@ async def test_migration_turns_verified_by_nobody_into_pending(engine: AsyncEngi
         status = await conn.scalar(text("SELECT status FROM provider_licences"))
         active = await conn.scalar(text("SELECT is_active FROM services"))
     assert (status, active) == ("pending", False)
+
+
+VARIANTS = [
+    "تنظیم\u200cدادخواست",  # ZWNJ
+    "تنظيم دادخواست",  # Arabic yeh
+    "تنظیم  دادخواست",  # two spaces
+    "تنظیم\u00a0دادخواست",  # NBSP
+    "تنظیـم دادخواست",  # tatweel
+]
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+async def test_petition_ban_is_not_fooled_by_spelling(session: AsyncSession, variant: str) -> None:
+    """Verifier F5: the same words written another way are refused too."""
+    provider = await new_lawyer(session)
+    with pytest.raises(lawyers.InvalidInputError):
+        await lawyers.set_service(
+            session,
+            code="petition",
+            title=f"خدمت {variant}",
+            description="x",
+            out_of_scope="x",
+            required_documents="x",
+            provider_id=provider.id,
+        )
+    service = await new_service(session, provider.id)
+    with pytest.raises(IntegrityError, match="no_petition_drafting"):
+        await session.execute(
+            update(LegalService)
+            .where(LegalService.id == service.id)
+            .values(description=f"شامل {variant} هم می‌شود.")
+        )
+    await session.rollback()
+
+
+async def test_ordinary_service_texts_pass_the_folded_ban(session: AsyncSession) -> None:
+    provider = await new_lawyer(session)
+    service = await new_service(session, provider.id)
+    await session.execute(
+        update(LegalService)
+        .where(LegalService.id == service.id)
+        .values(description="بررسی قرارداد؛ دادخواست تنظیم نمی‌شود و تنظیم قرارداد هم نه.")
+    )
+    await session.commit()

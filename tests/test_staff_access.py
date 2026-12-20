@@ -8,7 +8,7 @@ import io
 
 from aiogram.methods import SendDocument
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import (
     InputAct,
@@ -288,3 +288,115 @@ async def test_document_of_a_draft_is_never_shown_to_staff(
     await tg.press(OWNER_TG, s(StaffAct.DOC, draft_doc.id))
     assert tg.toasts() == [fa.STAFF_NOT_FOUND_TOAST]
     assert not tg.of_type(SendDocument)
+
+
+async def test_a_removed_lawyer_rejoining_as_plain_admin_sees_none_of_the_old_cases(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    """Verifier F1: deactivation must cut the lawyer from the provider, so a later ADMIN
+    invite (with no provider) does not bring the old cases back."""
+    from app.models import Provider
+    from app.services import heartbeat
+    from app.services import staff as staff_service
+
+    await make_service()
+    request = await submitted(tg, session)
+    [doc] = await attachments(session)
+    boss = await owner(session)
+    member = await lawyer(session)
+    now = heartbeat.now_utc()
+    assert await staff_service.deactivate(session, boss, member.id, now)
+    provider = (await session.scalars(select(Provider))).one()
+    await session.refresh(provider)
+    assert provider.staff_member_id is None
+
+    invite = await staff_service.create_invite(session, boss, "ADMIN", now)
+    assert invite is not None
+    await tg.send_text(LAWYER_TG, f"/start inv_{invite.token}")
+    rejoined = await lawyer(session)
+    await session.refresh(rejoined)
+    assert rejoined.is_active
+    assert await staff_service.case_scope(session, rejoined) == set()
+    tg.clear()
+    await tg.press(LAWYER_TG, case_button(request.id))
+    await tg.press(LAWYER_TG, s(StaffAct.DOC, doc.id))
+    await tg.press(LAWYER_TG, s(StaffAct.QUOTE, request.id))
+    assert set(tg.toasts()) == {fa.STAFF_NOT_FOUND_TOAST}
+    nothing_of_the_case(tg, request)
+
+
+async def test_a_removed_lawyer_can_be_linked_again_with_a_lawyer_invite(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    """The same account re-invited for the provider becomes its lawyer again (no crash)."""
+    from app.models import Provider
+    from app.services import heartbeat
+    from app.services import staff as staff_service
+
+    await make_service()
+    request = await submitted(tg, session)
+    boss = await owner(session)
+    member = await lawyer(session)
+    now = heartbeat.now_utc()
+    assert await staff_service.deactivate(session, boss, member.id, now)
+    provider = (await session.scalars(select(Provider))).one()
+    invite = await staff_service.create_invite(session, boss, "ADMIN", now, provider.id)
+    assert invite is not None
+    tg.clear()
+    await tg.send_text(LAWYER_TG, f"/start inv_{invite.token}")
+    assert tg.texts() == [fa.INVITE_ACCEPTED.format(role=fa.ROLE_LABEL_ADMIN)]
+    await session.refresh(provider)
+    assert provider.staff_member_id == member.id
+    await tg.press(LAWYER_TG, case_button(request.id))
+    assert request.tracking_code in tg.texts()[-1]
+
+
+async def test_customer_cannot_press_the_buttons_of_someone_elses_live_input(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession, services: AppServices
+) -> None:
+    """Verifier F10: B forges «in:» buttons with the id of A's open answer input."""
+    from app.models import PendingInput
+
+    await make_service()
+    request = await submitted(tg, session, CUSTOMER)
+    member = await lawyer(session)
+    await services.cases.ask(session, member, request.id, "لطفاً سند مالکیت را بفرستید.")
+    info = (await session.scalars(select(InformationRequest))).one()
+    await tg.press(CUSTOMER, OpenAnswer(info_id=info.id).pack())
+    await tg.send_text(CUSTOMER, "سند پیوست است و وکالت‌نامه هم هست.")
+    [state] = (await session.scalars(select(PendingInput))).all()
+    tg.clear()
+    for act in InputAct:
+        await tg.press(OTHER_CUSTOMER, InputButton(input_id=state.id, act=act, val="7").pack())
+    assert fa.ANSWER_SENT.split("\n")[0] not in "\n".join(tg.texts())
+    assert "سند پیوست است" not in "\n".join(tg.texts())
+    assert (await refreshed(session, request)).status == "needs_information"
+    [still] = (await session.scalars(select(PendingInput))).all()
+    assert still.id == state.id, "A's input is untouched"
+    # A can still send it.
+    tg.clear()
+    await tg.press(CUSTOMER, InputButton(input_id=state.id, act=InputAct.SEND).pack())
+    assert (await refreshed(session, request)).status == "pending_review"
+
+
+async def test_a_lawyer_removed_mid_press_cannot_finish_a_change(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    services: AppServices,
+) -> None:
+    """Verifier F12: the handler loaded the member before the OWNER removed them."""
+    from app.services import cases as cases_service
+    from app.services import heartbeat
+    from app.services import staff as staff_service
+
+    await make_service()
+    request = await submitted(tg, session)
+    loaded = await lawyer(session)  # as the handler had it
+    async with sessionmaker() as other:
+        boss = await owner(other)
+        assert await staff_service.deactivate(other, boss, loaded.id, heartbeat.now_utc())
+    outcome = await services.cases.reject(session, loaded, request.id, "capacity")
+    assert isinstance(outcome, cases_service.NotFound)
+    assert (await refreshed(session, request)).status == "pending_review"

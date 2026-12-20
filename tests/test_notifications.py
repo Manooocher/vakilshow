@@ -235,3 +235,48 @@ async def test_notification_rows_hold_no_case_text(
     await tap(tg, LAWYER_TG, fa.BTN_SEND_QUESTION)
     for notice in await rows(session, Notification):
         assert all(isinstance(v, int) for v in notice.params.values()), notice.template_key
+
+
+async def test_a_failed_message_to_staff_is_not_reported_as_one_to_the_customer(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """Verifier F4: the lawyer blocked the bot; the customer warning stays at zero."""
+    await make_service()
+    request = await submitted(tg, session)
+    tg.session.failures[SendMessage] = send_error(
+        TelegramForbiddenError, "Forbidden: bot was blocked by the user"
+    )
+    await run_worker(tg, sessionmaker, cipher)
+    [notice] = await notices(session, "new_request")
+    assert notice.status == "undeliverable"
+    tg.clear()
+    await tg.press(OWNER_TG, case_button(request.id))
+    assert "پیام به مراجع نرسید" not in tg.of_type(SendMessage)[-1].text
+    await tg.send_text(OWNER_TG, "/staff")
+    assert "پیام‌هایی که به مراجع نرسید: ۰" in (tg.last_screen().text or "")
+
+
+async def test_staff_notice_follows_a_lawyer_removed_before_sending(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """Verifier F3: the row was written for the lawyer; the lawyer is removed before the
+    worker runs; the OWNER gets it and the removed lawyer does not."""
+    from app.services import staff as staff_service
+    from tests.case_helpers import lawyer, owner
+
+    await make_service()
+    request = await submitted(tg, session)
+    boss = await owner(session)
+    assert await staff_service.deactivate(session, boss, (await lawyer(session)).id, later())
+    tg.clear()
+    await run_worker(tg, sessionmaker, cipher)
+    assert not sent_to(tg, LAWYER_TG)
+    assert last_sent(tg, OWNER_TG).text == fa.NEW_REQUEST_STAFF.format(code=request.tracking_code)
