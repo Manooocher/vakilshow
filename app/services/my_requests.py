@@ -1,0 +1,35 @@
+"""«درخواست‌های من»: a person sees only their own requests (AC-13)."""
+
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.logging import log_event
+from app.models import LegalService, ServiceRequest
+from app.repositories import requests as repo
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RequestDetail:
+    request: ServiceRequest
+    service: LegalService
+    documents: int
+
+
+async def list_for(session: AsyncSession, user_id: int) -> Sequence[ServiceRequest]:
+    return await repo.list_owned(session, user_id)
+
+
+async def detail(session: AsyncSession, user_id: int, request_id: int) -> RequestDetail | None:
+    """None both when the request does not exist and when it is someone else's, so the
+    answer reveals nothing about other people's ids."""
+    found = await repo.get_owned(session, user_id, request_id)
+    if found is None:
+        log_event(logger, "request.access_denied", user_id=user_id, request_id=request_id)
+        return None
+    request, service = found
+    return RequestDetail(request, service, await repo.count_attachments(session, request.id))

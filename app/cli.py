@@ -1,6 +1,7 @@
 """Operator commands.
 
-python -m app.cli seed-samples            add the two sample files (idempotent)
+python -m app.cli seed-samples            add the sample files and sample service (idempotent)
+python -m app.cli generate-key            print a new DATA_ENCRYPTION_KEY
 python -m app.cli add-file --code C --title T --description D PATH.pdf
 python -m app.cli check-config            list what blocks a production start
 """
@@ -11,10 +12,12 @@ import sys
 from pathlib import Path
 
 from app.config import CoreSettings, load
+from app.crypto import generate_key
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
+from app.persian import tehran_today
 from app.repositories import catalog as catalog_repo
-from app.services import catalog
+from app.services import catalog, heartbeat, legal_services
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 from app.texts import fa
@@ -48,6 +51,11 @@ async def seed_samples(settings: CoreSettings) -> int:
                     sort_order=order,
                 )
                 print(f"{code}: added")
+            today = tehran_today(heartbeat.now_utc())
+            added = await legal_services.seed_sample(session, today)
+            print(
+                f"{legal_services.SAMPLE_SERVICE_CODE}: {'added' if added else 'already present'}"
+            )
     finally:
         await engine.dispose()
     return 0
@@ -96,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("seed-samples")
     sub.add_parser("check-config")
+    sub.add_parser("generate-key")
     add = sub.add_parser("add-file")
     add.add_argument("--code", required=True)
     add.add_argument("--title", required=True)
@@ -104,6 +113,10 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--inactive", action="store_true")
     add.add_argument("path")
     args = parser.parse_args(argv)
+    if args.command == "generate-key":
+        # Needs no settings: it is how the first key is made.
+        print(generate_key())
+        return 0
 
     settings = load(CoreSettings)
     configure_logging(

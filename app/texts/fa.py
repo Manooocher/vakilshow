@@ -61,6 +61,15 @@ SAMPLE_1_TITLE = "نمونهٔ آزمایشی ۱ (بدون محتوای حقوق
 SAMPLE_2_TITLE = "نمونهٔ آزمایشی ۲ (بدون محتوای حقوقی)"
 SAMPLE_DESCRIPTION = "این فایل فقط برای آزمایش ربات است و محتوای حقوقی ندارد."
 
+# Sample legal service (development only; production refuses to start while it is active)
+SAMPLE_PROVIDER_NAME = "وکیل نمونه (آزمایشی)"
+SAMPLE_SERVICE_TITLE = "بررسی قرارداد ملکی پیش از امضا (نمونهٔ آزمایشی)"
+SAMPLE_SERVICE_DESCRIPTION = (
+    "این خدمت نمونه فقط برای آزمایش ربات است و هیچ وکیلی آن را بررسی نمی‌کند."
+)
+SAMPLE_SERVICE_OUT_OF_SCOPE = "همه چیز؛ این نمونه خدمت واقعی ندارد."
+SAMPLE_SERVICE_DOCUMENTS = "یک فایل PDF یا عکس آزمایشی، بدون اطلاعات واقعی."
+
 # Buttons added in slice 2
 BTN_MY_REQUESTS = "درخواست‌های من"
 BTN_START_FORM = "شروع"
