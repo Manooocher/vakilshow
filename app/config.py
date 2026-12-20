@@ -4,9 +4,11 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+from app.crypto import Cipher, decode_key
 
 _TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
 _SOURCE_FORMAT = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -60,6 +62,11 @@ class Settings(CoreSettings):
     # Optional: http://host:port or socks5://host:port when Telegram is reachable only
     # through a proxy. Treated as a secret because it may contain a password.
     telegram_proxy_url: SecretStr | None = None
+    # Encrypts form answers and uploaded documents. Never stored beside the data.
+    data_encryption_key: SecretStr
+    data_encryption_key_id: int = Field(default=1, ge=1, le=255)
+    # Encrypted uploads. Kept apart from the public free files.
+    uploads_dir: Path = Path("/data/uploads")
 
     @field_validator("bot_token")
     @classmethod
@@ -68,8 +75,19 @@ class Settings(CoreSettings):
             raise ValueError("not a bot token from BotFather")
         return value
 
+    @field_validator("data_encryption_key")
+    @classmethod
+    def _key_format(cls, value: SecretStr) -> SecretStr:
+        decode_key(value.get_secret_value())
+        return value
+
+    def cipher(self) -> Cipher:
+        return Cipher(
+            decode_key(self.data_encryption_key.get_secret_value()), self.data_encryption_key_id
+        )
+
     def secrets(self) -> list[str]:
-        extra = [self.bot_token, self.telegram_proxy_url]
+        extra = [self.bot_token, self.telegram_proxy_url, self.data_encryption_key]
         return super().secrets() + [v.get_secret_value() for v in extra if v is not None]
 
     @property

@@ -1,4 +1,4 @@
-"""Catalogue file storage on a private volume. Paths come only from random keys."""
+"""File storage on a private volume. Paths come only from random keys, never from names."""
 
 import os
 import re
@@ -17,8 +17,17 @@ class FileStorage:
             raise ValueError("invalid storage key")
         return self._base / key[:2] / key
 
+    @staticmethod
+    def new_key() -> str:
+        return secrets.token_hex(16)
+
     def save(self, data: bytes) -> str:
-        key = secrets.token_hex(16)
+        key = self.new_key()
+        self.write(key, data)
+        return key
+
+    def write(self, key: str, data: bytes) -> None:
+        """Write atomically under a key the caller chose with new_key()."""
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = path.with_suffix(".tmp")
@@ -27,7 +36,6 @@ class FileStorage:
             handle.flush()
             os.fsync(handle.fileno())
         tmp.replace(path)
-        return key
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)

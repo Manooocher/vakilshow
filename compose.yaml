@@ -47,8 +47,10 @@ services:
       <<: *db-env
       DATABASE_HOST: db
       FILES_DIR: /data/files
+      UPLOADS_DIR: /data/uploads
     volumes:
       - files:/data/files
+      - uploads:/data/uploads
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -94,6 +96,9 @@ services:
       DATABASE_NAME: app_test
       POSTGRES_PASSWORD: test-only-password
       FILES_DIR: /tmp/files
+      UPLOADS_DIR: /tmp/uploads
+      # Test-only key; never used outside the test container.
+      DATA_ENCRYPTION_KEY: "gnDbL3DmELCmiPUokL-e7fstm6BUyr0eps1Ju3CXYzU="
       MYPY_CACHE_DIR: /tmp/mypy_cache
       RUFF_CACHE_DIR: /tmp/ruff_cache
     command: ["pytest", "-p", "no:cacheprovider"]
@@ -110,3 +115,5 @@ networks:
 volumes:
   pgdata:
   files:
+  # Encrypted documents people upload. Back up together with the database (slice 6).
+  uploads:

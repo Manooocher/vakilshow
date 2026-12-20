@@ -19,7 +19,8 @@ COPY migrations ./migrations
 COPY samples ./samples
 COPY app ./app
 RUN useradd --system --uid 10001 --no-create-home appuser \
-    && mkdir -p /data/files && chown appuser /data/files
+    && mkdir -p /data/files /data/uploads \
+    && chown appuser /data/files /data/uploads
 USER appuser
 CMD ["python", "-m", "app"]
 
