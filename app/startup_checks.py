@@ -1,12 +1,18 @@
 """Checks that stop a production start while owner content or test data remain."""
 
+import hashlib
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import DEV_DB_PASSWORD, CoreSettings
+from app.config import DEV_DB_PASSWORD, CoreSettings, Settings
+from app.crypto import decode_key
 from app.repositories import catalog, legal_services
 from app.texts import fa
 
 MARKER = "TODO_OWNER"
+
+# SHA-256 of the test encryption key that compose.yaml publishes for the test container.
+PUBLISHED_TEST_KEYS = {"fc7d639387c495d2f00f1a3e7e282ba53106b482f91517a6cf2f5d1531a8e0df"}
 
 
 def texts_with_marker() -> list[str]:
@@ -38,4 +44,8 @@ async def production_problems(settings: CoreSettings, session: AsyncSession) -> 
         problems.append(f"{providers} sample lawyer(s) provide an active service")
     if settings.postgres_password.get_secret_value() == DEV_DB_PASSWORD:
         problems.append("the development database password is in use")
+    if isinstance(settings, Settings):
+        key = decode_key(settings.data_encryption_key.get_secret_value())
+        if hashlib.sha256(key).hexdigest() in PUBLISHED_TEST_KEYS:
+            problems.append("the published test encryption key is in use")
     return problems

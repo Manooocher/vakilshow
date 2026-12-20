@@ -6,10 +6,12 @@ import logging
 from datetime import date, timedelta
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app import __main__ as entry
 from app.config import Settings
+from app.crypto import generate_key
 from app.logging import JsonFormatter
 from app.models import ServiceHeartbeat
 from app.repositories import heartbeat as hb_repo
@@ -172,3 +174,15 @@ async def test_seeded_sample_service_accepts_requests_in_development(
     await legal_services.seed_sample(session, date.today())
     await tg.press(111, Nav(screen=Screen.REQUEST).pack())
     assert (tg.last_screen().text or "").startswith(fa.SAMPLE_SERVICE_TITLE)
+
+
+async def test_published_test_key_blocks_production(
+    settings: Settings, session: AsyncSession
+) -> None:
+    """The test container's key is in compose.yaml, so it protects nothing."""
+    problems = await production_problems(settings, session)
+    assert "the published test encryption key is in use" in problems
+    fresh = settings.model_copy(update={"data_encryption_key": SecretStr(generate_key())})
+    assert "the published test encryption key is in use" not in await production_problems(
+        fresh, session
+    )
