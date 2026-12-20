@@ -19,6 +19,10 @@ def texts_with_marker() -> list[str]:
 
 async def production_problems(settings: CoreSettings, session: AsyncSession) -> list[str]:
     problems = [f"text {name} still contains {MARKER}" for name in texts_with_marker()]
+    for title, description in await catalog.active_texts(session):
+        if MARKER in title or MARKER in description:
+            problems.append(f"an active free file still contains {MARKER}")
+            break
     samples = await catalog.count_active_samples(session)
     if samples:
         problems.append(f"{samples} sample file(s) are active")

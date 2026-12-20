@@ -36,9 +36,46 @@ def test_owner_markers_are_found() -> None:
     assert {"WELCOME", "PRIVACY"} <= set(texts_with_marker())
 
 
-async def test_production_refuses_to_start_before_touching_telegram(settings: Settings) -> None:
+async def test_production_refuses_to_start_before_touching_telegram(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
     production = settings.model_copy(update={"app_env": "production"})
-    assert await entry.run(production) == 1  # no network: Telegram is never contacted
+    with caplog.at_level(logging.ERROR, logger="app.__main__"):
+        assert await entry.run(production) == 1  # no network: Telegram is never contacted
+    reasons = [r.getMessage() for r in caplog.records]
+    assert any("WELCOME still contains TODO_OWNER" in r for r in reasons)
+
+
+async def test_owner_marker_in_active_catalogue_text_blocks_production(
+    settings: Settings, session: AsyncSession, make_file: MakeFile
+) -> None:
+    await make_file(title="راهنمای TODO_OWNER")
+    problems = await production_problems(settings, session)
+    assert any("active free file still contains TODO_OWNER" in p for p in problems)
+
+
+async def test_unreachable_telegram_at_start_does_not_crash(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A network outage at boot must not become a restart loop that resets the heartbeat."""
+    from aiogram import Bot, Dispatcher
+    from aiogram.exceptions import TelegramNetworkError
+    from aiogram.methods import SetMyCommands
+
+    async def unreachable(self: Bot, *args: object, **kwargs: object) -> bool:
+        raise TelegramNetworkError(method=SetMyCommands(commands=[]), message="unreachable")
+
+    async def polling_stops(self: Dispatcher, *args: object, **kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(Bot, "set_my_commands", unreachable)
+    monkeypatch.setattr(Dispatcher, "start_polling", polling_stops)
+    monkeypatch.setattr(entry, "production_problems", _no_problems)
+    assert await entry.run(settings) == 0
+
+
+async def _no_problems(*args: object) -> list[str]:
+    return []
 
 
 def beat(started_ago: int, beat_ago: int, tg_ago: int | None) -> ServiceHeartbeat:
