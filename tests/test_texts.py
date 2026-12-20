@@ -1,5 +1,6 @@
 """Conversation rules from CLAUDE.md that can be checked mechanically."""
 
+import hashlib
 import re
 
 from aiogram.types import InlineKeyboardMarkup
@@ -105,3 +106,33 @@ def test_callback_data_fits_telegram_limit() -> None:
     for markup in markups:
         for data in all_callback_data(markup):
             assert 1 <= len(data.encode()) <= 64, data
+
+
+# SHA-256 of INTAKE_TERMS for each consent version recorded in consent_records.
+TERMS_SHA256 = {1: "90283c76ff80cff70da6d65566f62d0f2ee6ae6fa83d5ecce7019ed2a0fef15a"}
+
+
+def test_terms_version_changes_with_the_terms_text() -> None:
+    """Consent is recorded as (intake_terms, TERMS_VERSION). New wording needs a new version,
+    so a consent to the old text is never counted as consent to the new one."""
+    from app.services.intake import TERMS_VERSION
+
+    digest = hashlib.sha256(fa.INTAKE_TERMS.encode()).hexdigest()
+    assert TERMS_SHA256.get(TERMS_VERSION) == digest, (
+        "INTAKE_TERMS changed: raise TERMS_VERSION in app/services/intake.py "
+        "and add the new hash to TERMS_SHA256"
+    )
+
+
+def test_review_fits_the_longest_plain_description() -> None:
+    """Room for 2000 Persian letters next to the terms; longer terms would shorten what the
+    review shows of the description."""
+    from app.bot.form_screens import MESSAGE_LIMIT, utf16_length
+    from app.services.intake import MAX_DESCRIPTION
+
+    frame = utf16_length(fa.REVIEW.format_map(_Placeholder()))
+    room_for_service_title = 200
+    assert (
+        frame + utf16_length(fa.INTAKE_TERMS) + MAX_DESCRIPTION + room_for_service_title
+        <= MESSAGE_LIMIT
+    )
