@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.logging import log_event
 from app.models import ServiceHeartbeat
 from app.repositories import heartbeat as repo
+from app.services import reminders
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,8 @@ async def on_startup(sessionmaker: async_sessionmaker[AsyncSession], now: dateti
     async with sessionmaker() as session:
         previous = await repo.last_beat(session, NAME)
         await repo.start(session, NAME, now)
+        if previous is not None:
+            await reminders.outage_notice(session, previous, now)
         await session.commit()
     if previous is None:
         log_event(logger, "bot.started", first_start=True)

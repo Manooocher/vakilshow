@@ -1,5 +1,6 @@
 """Background work in the bot process: sends notifications, deletes protected messages after
-24 hours, and expires quotes whose time has passed. One loop, every few seconds.
+24 hours, expires quotes whose time has passed, and once an hour queues licence reminders for
+the OWNER. One loop, every few seconds.
 
 Rows are claimed with SELECT … FOR UPDATE SKIP LOCKED and a short lease, then the network
 call happens outside any transaction. If the process dies between sending and recording,
@@ -27,12 +28,14 @@ from app.logging import log_event
 from app.models import Notification, ServiceRequest, User
 from app.repositories import cases as cases_repo
 from app.repositories import outbox as repo
+from app.repositories import staff as staff_repo
 from app.repositories import users as users_repo
-from app.services import cases, heartbeat, notices, notifications
+from app.services import cases, heartbeat, notices, notifications, reminders, support
 
 logger = logging.getLogger(__name__)
 
 INTERVAL = timedelta(seconds=5)
+REMINDER_INTERVAL = timedelta(hours=1)
 BATCH = 20
 LEASE = timedelta(minutes=2)
 MAX_DELETE_ATTEMPTS = 5
@@ -60,9 +63,24 @@ async def deliver_due(
     return sent
 
 
+async def _retarget_ticket_notice(session: AsyncSession, notification: Notification) -> None:
+    """A ticket notice to someone who can no longer see the ticket goes to the OWNER."""
+    ticket_id = int(notification.params.get("ticket_id", 0))
+    if await support.recipient_sees(session, notification.recipient_user_id, ticket_id):
+        return
+    owner = await staff_repo.active_owner(session)
+    if owner is not None and owner.user_id != notification.recipient_user_id:
+        notification.recipient_user_id = owner.user_id
+        await session.flush()
+        log_event(logger, "notification.retargeted", notification_id=notification.id)
+
+
 async def _retarget_staff_notice(session: AsyncSession, notification: Notification) -> None:
     """A staff notice goes to whoever receives them now: if the lawyer was removed after the
     row was written, the OWNER gets it instead (verifier F3)."""
+    if notification.template_key in notices.TICKET_STAFF_TEMPLATES:
+        await _retarget_ticket_notice(session, notification)
+        return
     if notification.template_key not in notices.STAFF_TEMPLATES:
         return
     if notification.request_id is None:
@@ -215,10 +233,17 @@ async def delete_due_messages(
 
 
 async def run_once(
-    bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], cipher: Cipher, now: datetime
+    bot: Bot,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+    now: datetime,
+    *,
+    reminders_due: bool = False,
 ) -> None:
     async with sessionmaker() as session:
         await cases.expire_due(session, now)
+        if reminders_due:
+            await reminders.licence_reminders(session, now)
     await deliver_due(bot, sessionmaker, cipher, now)
     await delete_due_messages(bot, sessionmaker, now)
 
@@ -229,9 +254,14 @@ async def run(
     cipher: Cipher,
     stop: asyncio.Event,
 ) -> None:
+    last_reminders: datetime | None = None
     while not stop.is_set():
+        now = heartbeat.now_utc()
+        due = last_reminders is None or now - last_reminders >= REMINDER_INTERVAL
         try:
-            await run_once(bot, sessionmaker, cipher, heartbeat.now_utc())
+            await run_once(bot, sessionmaker, cipher, now, reminders_due=due)
+            if due:
+                last_reminders = now
         except Exception as exc:  # the loop must survive; logged by event name only
             log_event(logger, "worker.error", level=logging.ERROR, error=type(exc).__name__)
         with contextlib.suppress(TimeoutError):

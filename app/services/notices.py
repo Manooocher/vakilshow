@@ -4,25 +4,44 @@ The outbox row holds only ids. Rendering at send time means a notification never
 copy of case text in the outbox, and it shows the state of the case as it is then.
 """
 
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import Cipher
 from app.models import Notification
+from app.persian import tehran_today
 from app.repositories import cases as repo
 from app.repositories import staff as staff_repo
-from app.services.cases import question_context, scope_context
+from app.repositories import support as support_repo
+from app.services.cases import note_context, question_context, scope_context
+from app.services.support import body_context
 
-CUSTOMER_TEMPLATES = ("info_requested", "quote_offer", "quote_expired", "request_rejected")
+CUSTOMER_TEMPLATES = (
+    "info_requested",
+    "quote_offer",
+    "quote_expired",
+    "request_rejected",
+    "agreement_recorded",
+    "payment_recorded",
+    "result_delivered",
+    "request_closed",
+    "office_stopped",
+)
+# Staff notices about a request: sent to the service's lawyer, else the OWNER.
 STAFF_TEMPLATES = (
     "new_request",
     "info_answered",
     "quote_accepted",
     "quote_declined",
     "quote_expired_staff",
+    "request_cancelled_staff",
 )
+# Staff notices about a ticket: sent to whoever may see it (app.services.support).
+TICKET_STAFF_TEMPLATES = ("ticket_new", "ticket_customer_replied", "ticket_referred")
+TICKET_CUSTOMER_TEMPLATES = ("support_reply", "support_closed")
+OWNER_TEMPLATES = ("licence_expiring", "bot_was_down")
 
 
 @dataclass(frozen=True)
@@ -39,6 +58,16 @@ class Content:
     reason: str = ""
     role: str = ""
     staff_id: int = 0
+    note: str = ""
+    files: int = 0
+    payment_first: bool = False
+    ticket_id: int = 0
+    text: str = ""
+    name: str = ""
+    day: date | None = None
+    days: int = 0
+    since: datetime | None = None
+    until: datetime | None = None
 
 
 async def content(
@@ -78,10 +107,69 @@ async def content(
             scope=cipher.decrypt_text(offer.scope_enc, scope_context(request.id)),
             expires_at=offer.expires_at,
         )
+    if template in (*TICKET_STAFF_TEMPLATES, *TICKET_CUSTOMER_TEMPLATES):
+        return await _ticket_content(session, cipher, template, params)
+    if template in OWNER_TEMPLATES:
+        return await _owner_content(session, template, params, notification.created_at)
     request = await repo.get(session, int(params.get("request_id", 0)))
     if request is None or template not in (*CUSTOMER_TEMPLATES, *STAFF_TEMPLATES):
         return None
-    reason = ""
-    if template == "request_rejected":
-        reason = await repo.last_reason(session, request.id) or ""
-    return Content(template, request_id=request.id, code=request.tracking_code, reason=reason)
+    content = Content(template, request_id=request.id, code=request.tracking_code)
+    if template in ("request_rejected", "office_stopped"):
+        content = replace(content, reason=await repo.last_reason(session, request.id) or "")
+    if template == "agreement_recorded":
+        signed = await repo.agreement(session, request.id)
+        if signed is None:
+            return None
+        content = replace(content, payment_first=signed.payment_first)
+    if template == "result_delivered":
+        delivery = await repo.delivery(session, request.id)
+        if delivery is None or delivery.delivered_at is None or delivery.note_enc is None:
+            return None
+        content = replace(
+            content,
+            note=cipher.decrypt_text(delivery.note_enc, note_context(request.id)),
+            files=len(await repo.delivery_files(session, delivery.id)),
+        )
+    return content
+
+
+async def _ticket_content(
+    session: AsyncSession, cipher: Cipher, template: str, params: dict[str, int]
+) -> Content | None:
+    text = ""
+    if template == "support_reply":
+        message = await support_repo.message(session, int(params.get("message_id", 0)))
+        if message is None:
+            return None
+        ticket_id = message.ticket_id
+        text = cipher.decrypt_text(message.body_enc, body_context(ticket_id))
+    else:
+        ticket_id = int(params.get("ticket_id", 0))
+    ticket = await support_repo.get(session, ticket_id)
+    if ticket is None:
+        return None
+    return Content(template, code=ticket.ticket_code, ticket_id=ticket.id, text=text)
+
+
+async def _owner_content(
+    session: AsyncSession, template: str, params: dict[str, int], created_at: datetime
+) -> Content | None:
+    if template == "bot_was_down":
+        return Content(
+            template,
+            since=datetime.fromtimestamp(params.get("since", 0), UTC),
+            until=datetime.fromtimestamp(params.get("until", 0), UTC),
+        )
+    licence = await staff_repo.licence(session, int(params.get("licence_id", 0)), lock=False)
+    if licence is None or licence.status != "verified":
+        return None  # renewed or revoked meanwhile: nothing to remind
+    provider = await staff_repo.provider(session, licence.provider_id)
+    if provider is None:
+        return None
+    return Content(
+        template,
+        name=provider.display_name,
+        day=licence.valid_until,
+        days=(licence.valid_until - tehran_today(created_at)).days,
+    )
