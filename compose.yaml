@@ -37,6 +37,11 @@ services:
 
   bot:
     image: intake-bot:local
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     env_file: .env
     environment:
       <<: *db-env
