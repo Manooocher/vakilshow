@@ -384,16 +384,7 @@ NON_TEXT_MESSAGE = (
 
 # Slice 3: staff panel, case, information request, quote, licence gate (flows.md, برش ۳)
 COMMAND_STAFF = "پنل کارکنان"
-STAFF_HOME = (
-    "پنل کارکنان\n"
-    "نقش شما: {role}\n"
-    "\n"
-    "در انتظار بررسی: {new}\n"
-    "منتظر پاسخ مراجع: {info}\n"
-    "منتظر تصمیم مراجع دربارهٔ پیشنهاد: {offer}\n"
-    "پیشنهاد پذیرفته‌شده، منتظر قرارداد: {agreed}\n"
-    "پیام‌هایی که به مراجع نرسید: {undelivered}"
-)
+STAFF_HOME = "پنل کارکنان\nنقش شما: {role}\n\nدر انتظار بررسی: {new}\nمنتظر پاسخ مراجع: {info}\nمنتظر تصمیم مراجع دربارهٔ پیشنهاد: {offer}\nمنتظر قرارداد یا پرداخت: {agreed}\nدر حال انجام یا نتیجه\u200cفرستاده: {work}\nپیام\u200cهایی که به مراجع نرسید: {undelivered}"
 STAFF_TELEGRAM_STATUS = "آخرین ارتباط موفق ربات با تلگرام: {when}"
 STAFF_HOME_NO_CASES = (
     "پنل کارکنان\n"
@@ -414,7 +405,7 @@ STAFF_QUEUE = "صف درخواست‌ها\n\nیک دسته را انتخاب ک�
 QUEUE_NEW = "در انتظار بررسی ({n})"
 QUEUE_INFO = "منتظر پاسخ مراجع ({n})"
 QUEUE_OFFER = "منتظر تصمیم دربارهٔ پیشنهاد ({n})"
-QUEUE_AGREED = "پیشنهاد پذیرفته‌شده ({n})"
+QUEUE_AGREED = "منتظر قرارداد یا پرداخت ({n})"
 QUEUE_CLOSED = "بسته‌شده‌ها (۲۰ مورد آخر)"
 STAFF_QUEUE_LIST = "{title}\n\nپرونده‌ای را انتخاب کنید. حداکثر ۲۰ مورد نشان داده می‌شود."
 STAFF_QUEUE_EMPTY = "{title}\n\nپرونده‌ای در این دسته نیست."
@@ -1090,3 +1081,6 @@ BOT_WAS_DOWN_OWNER = (
     "شروع دوباره: {until}"
 )
 BOT_UPDATES_MAYBE_LOST = "تلگرام پیام\u200cهای رسیده را حداکثر ۲۴ ساعت نگه می\u200cدارد؛ ممکن است پیام\u200cهایی از این مدت به ربات نرسیده باشد."
+PHONE_ALREADY_SAVED = "شمارهٔ شما برای این درخواست از قبل ثبت شده بود و تغییری نکرد."
+PHONE_NOT_ASKED = "اکنون پرسشی دربارهٔ شمارهٔ تلفن باز نیست و شماره\u200cای ذخیره نشد."
+QUOTE_STATUS_WITHDRAWN = "با لغو درخواست بسته شد"
