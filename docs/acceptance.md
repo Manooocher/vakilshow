@@ -8,15 +8,15 @@
 |---|---|---|---|---|---|
 | AC-01 | مالکیت BotFather و کنترل امن توکن | P0 | بررسی مالک | NOT_TESTED | — |
 | AC-02 | منوی اصلی و همهٔ دکمه‌ها کار کنند | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ و ۲) | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-04 | مدیر غیرمجاز، callback جعلی و دسترسی خارج از پرونده مسدود | P0 | ۳ | NOT_TESTED | — |
+| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱، ۲ و ۳) | BLOCKED (توکن واقعی در `.env` نیست) |
+| AC-04 | مدیر غیرمجاز، callback جعلی و دسترسی خارج از پرونده مسدود | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-05 | فایل رایگان فقط از مسیر مجاز و با فایل معتبر | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-06 | فایل پولی بدون پرداخت تأییدشده تحویل نشود | P0 | — | OUT_OF_SCOPE | — |
 | AC-07 | تغییر فایل و قیمت بدون اثر بر حقوق قبلی | P1 | — | OUT_OF_SCOPE | — |
 | AC-08 | دریافت دوبارهٔ فایل خریداری‌شده | P0 | — | OUT_OF_SCOPE | — |
 | AC-09 | ثبت درخواست خدمت مجاز با کد پیگیری یکتا | P0 | ۲ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-10 | مدیر مجاز اطلاعات و مدارک پروندهٔ تخصیص‌یافته را با کنترل دسترسی ببیند | P0 | ۳ | NOT_TESTED | — |
-| AC-11 | صدور پیشنهاد قیمت و درخواست اطلاعات با نقش مجاز | P0 | ۳ | NOT_TESTED | — |
+| AC-10 | مدیر مجاز اطلاعات و مدارک پروندهٔ تخصیص‌یافته را با کنترل دسترسی ببیند | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
+| AC-11 | صدور پیشنهاد قیمت و درخواست اطلاعات با نقش مجاز | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-12 | هر انتقال، رویداد و اعلان قابل retry بسازد | P1 | ۴ | NOT_TESTED | — |
 | AC-13 | جداسازی سفارش‌ها و فایل‌های کاربران؛ رد دسترسی متقاطع | P0 | ۲ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-14 | مدیریت خدمات املاک | P1 | — | OUT_OF_SCOPE | — |
@@ -31,7 +31,7 @@
 | AC-23 | مالکیت دامنه و DNS | P2 | — | OUT_OF_SCOPE | — |
 | AC-24 | سقف پنج خدمت حقوقی | P1 | — | OUT_OF_SCOPE | — |
 | AC-25 | اتمیک‌بودن order و entitlement | P0 | — | OUT_OF_SCOPE | — |
-| AC-26 | intake حقوقی فقط پس از احراز صلاحیت و پروانهٔ ارائه‌دهنده | P0 | ۳ | NOT_TESTED | — |
+| AC-26 | intake حقوقی فقط پس از احراز صلاحیت و پروانهٔ ارائه‌دهنده | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-27 | فایل پولی در ربات فعال نشود؛ پیش‌فرض فایل رایگان؛ بدون کارت‌به‌کارت | P0 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-28 | طرح تداوم، دادهٔ حداقلی پروندهٔ باز و رضایت تماس | P0 | ۵ | NOT_TESTED | — |
 
@@ -131,3 +131,50 @@
 | ۸ | فرستادن فایل Word یا فایل بزرگ‌تر از ۱۵ مگابایت در مرحلهٔ ۵ | پیام خطا با راه درست؛ چیزی ذخیره نمی‌شود | — |
 | ۹ | پاسخ «بله» به مهلت قانونی | متن ارجاع به دفتر؛ ثبت ممکن نیست تا پاسخ عوض شود | — |
 | ۱۰ | `docker compose exec bot ls /data/uploads` و `make logs` | فایل‌ها نام تصادفی دارند و محتوایشان خوانا نیست؛ log فقط شناسه و نام رویداد دارد، بدون متن شرح یا نام فایل | AC-13 |
+
+
+## مدرک برش ۳
+
+همان محیط برش‌های ۱ و ۲. مالک شناسهٔ تلگرام ۹۰۰۰۰۱، وکیل خدمت ۹۰۰۰۰۲، مراجع A ۱۱۱ و مراجع B ۲۲۲. `make_service` وکیل را به ارائه‌دهنده وصل می‌کند و پروانه را با OWNER تأیید می‌کند، پس هر تست از همان trigger گیت پروانه می‌گذرد. اعلان‌ها با اجرای واقعی worker (`run_once`) فرستاده می‌شوند.
+
+| AC | تست‌ها |
+|---|---|
+| AC-04 | `tests/test_staff_access.py`: `test_staff_command_from_a_customer_looks_like_unknown_text` (با رویداد `staff.access_denied`)، `test_forged_staff_buttons_from_a_customer_are_treated_as_expired` (ده دکمهٔ جعلی `s:`؛ هیچ اثری از پرونده و هیچ ردیف دسترسی)، `test_deactivated_staff_lose_the_panel_at_once`، `test_operator_and_editor_see_no_cases` (پرونده، مدرک با ردیف `denied`، صف، پرسش، تیم)، `test_lawyer_of_one_service_cannot_open_another_services_case_by_id` (کاربر A پروندهٔ B را با شناسه می‌خواهد: نمایش، مدرک، پرسش، پیشنهاد، رد؛ و صف)، `test_search_does_not_find_a_case_outside_ones_services`، `test_owner_cannot_quote_or_reject_even_with_forged_buttons`، `test_lawyer_cannot_use_owner_buttons`، `test_customer_cannot_open_someone_elses_question_or_offer` (`a:`، `o:` و `in:` جعلی)، `test_document_of_a_draft_is_never_shown_to_staff`؛ `tests/test_texts.py`: `test_slice3_callback_data_fits_at_its_largest` و `request_detail` با دو شناسهٔ بزرگ |
+| AC-10 | `tests/test_case_view.py`: `test_lawyer_opens_the_case_from_the_queue_as_a_protected_message` (`protect_content` و ردیف حذف ۲۴ساعته)، `test_document_is_sent_decrypted_protected_and_logged` (بایت‌ها برابر اصل، نام `<کد>-1.pdf`، ردیف `sent`، نام اصلی در log نیست)، `test_missing_or_altered_file_is_reported_and_logged`، `test_telegram_error_while_sending_a_document`، `test_owner_sees_every_case_and_may_ask_but_not_quote`، `test_staff_home_shows_counts_and_the_owner_sees_the_telegram_line`، `test_search_by_tracking_code_opens_the_case`، `test_long_texts_are_shortened_to_fit_one_message`؛ و ردیف‌های `denied` در AC-04 |
+| AC-11 | `tests/test_information_request.py`: `test_question_round_trip` (پرسش رمزشده، رویداد کارمند، اعلان به مراجع، پاسخ متن و فایل، بازگشت به `pending_review`، اعلان به وکیل، پاسخ در پرونده، هیچ متنی در log)، `test_question_is_sent_once_on_a_double_tap`، `test_rewrite_and_cancel`، `test_files_are_not_downloaded_while_staff_type`، `test_answer_kept_when_leaving_and_empty_answer_refused`، `test_answer_after_the_request_was_rejected_is_refused`؛ `tests/test_quotes.py`: `test_quote_steps_and_offer_to_the_customer` (رقم فارسی، مبلغ نادرست، دامنهٔ رمزشده، اعتبار ۷ روز، متن «پذیرش یعنی قرارداد نیست»)، `test_accept_then_share_own_phone` (شمارهٔ دیگری رد؛ شمارهٔ خود رمزشده با رضایت `phone_contact` نسخهٔ ۱؛ در log نیست)، `test_phone_can_be_declined_and_is_not_asked_again`، `test_decline_closes_the_request`، `test_accept_counts_once_and_decline_after_accept_is_refused`، `test_worker_expires_an_offer_and_both_sides_are_told` (و پیشنهاد دوباره)، `test_accepting_a_late_offer_expires_it_in_the_same_step`، `test_quote_refused_when_the_licence_is_no_longer_valid`، `test_quote_only_from_review_or_after_expiry`، `test_reject_with_a_reason` |
+| AC-26 | `tests/test_licence_gate.py`: `test_full_path_from_cli_to_an_open_service` (CLI → دعوت → پیوستن → تأیید → فعال‌سازی، با audit)، `test_revoking_the_licence_closes_the_service`، `test_deactivating_the_lawyer_closes_their_services`، `test_expired_licence_cannot_be_verified`، `test_only_the_owner_verifies_in_the_service_layer`، `test_service_open_needs_an_active_linked_lawyer`، `test_trigger_refuses_activation_without_a_verified_licence`، `test_trigger_refuses_verification_by_anyone_but_the_owner`، `test_petition_drafting_is_refused_everywhere` (CLI، CHECK در DB و گیت)، `test_migration_turns_verified_by_nobody_into_pending`؛ دعوت: `test_invites_expire_and_are_not_referrals`، `test_operator_invite_from_the_team_screen`، `test_owner_sync_from_configuration`؛ `tests/test_startup_and_health.py`: خدمت نمونه فقط پس از تأیید و فعال‌سازی باز است |
+| AC-03 | `tests/test_case_view.py`: `test_every_slice3_screen_has_a_way_out_and_menu_closes_inputs` (شانزده صفحهٔ کارکنان و صفحهٔ پاسخ مراجع؛ `/menu` همیشه منوی اصلی و هیچ ورودی متمرکز نمی‌ماند)؛ `tests/test_information_request.py`: `test_answer_kept_when_leaving_and_empty_answer_refused` |
+
+مدرک‌های دیگر این برش: `tests/test_notifications.py` (اعلان «درخواست تازه» در همان تراکنش ثبت با فقط شناسه؛ ارسال یک‌باره؛ بازگشت به OWNER وقتی وکیل غیرفعال است؛ مسدودکردن ربات → `undeliverable` و `blocked_bot` و هشدار در پرونده و صفحهٔ اول کارکنان؛ فاصلهٔ تلاش ۳۰ ثانیه، ۲ دقیقه، ۱۰ دقیقه، ۱ ساعت و `failed` پس از ۵ تلاش؛ `RetryAfter`؛ `chat not found`؛ حذف پیام‌های protected پس از ۲۴ ساعت با نتیجه‌های `deleted`، `gone` و `too_old`)؛ `tests/test_crypto_and_dates.py` و `test_jalali_dates_for_the_cli` (تاریخ شمسی CLI).
+
+| تاریخ | فرمان | نتیجه |
+|---|---|---|
+| ۱۴۰۵/۰۹/۲۹ (2026-12-20) | `make check` | exit 0؛ `97 files already formatted`؛ ruff `All checks passed!`؛ mypy strict `Success: no issues found in 94 source files`؛ `302 passed in 45.14s` |
+| ۱۴۰۵/۰۹/۲۹ | `docker compose --profile test run --rm test sh -c 'alembic downgrade base && alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic current'` | exit 0؛ `0003 (head)` |
+| ۱۴۰۵/۰۹/۲۹ | روی DB توسعه: `alembic downgrade base`، `alembic upgrade head`، `alembic current` (با `docker compose run --rm migrate`) | هر سه exit 0؛ `0003 (head)`. DB توسعه که فقط دادهٔ نمونه داشت خالی و دوباره ساخته شد |
+| ۱۴۰۵/۰۹/۲۹ | `make seed` پس از آن، و دوباره | بار اول `sample-1`، `sample-2` و `sample-contract-review: added`؛ بار دوم `already present` |
+| ۱۴۰۵/۰۹/۲۹ | `python -m app.cli add-lawyer --name … --licence-number 5555 --issuer … --valid-until 1406/09/30` | `added lawyer id=2; the licence waits for the OWNER to verify it` |
+| ۱۴۰۵/۰۹/۲۹ | همان با `--valid-until 1404/12/30` (۳۰ اسفند در سال غیرکبیسه) | exit 2؛ `rejected: --valid-until must be a Jalali date such as 1406/12/29` |
+| ۱۴۰۵/۰۹/۲۹ | `python -m app.cli set-service … --title "تنظیم دادخواست"` | exit 2؛ `rejected: a service offering «تنظیم دادخواست» is not allowed` |
+| ۱۴۰۵/۰۹/۲۹ | `docker compose run --rm bot python -m app.cli check-config` | exit 1؛ ۷ مورد مانع production: `TODO_OWNER` در `AGREEMENT_NEXT_STEP`، `INTAKE_TERMS`، `OFFICE_CONTACT`، `PRIVACY` و `WELCOME`؛ ۲ فایل نمونه؛ رمز DB توسعه. خدمت نمونه دیگر فهرست نمی‌شود چون پس از migration 0003 غیرفعال است |
+| ۱۴۰۵/۰۹/۲۹ | `make up` | BLOCKED: `container intake-bot-bot-1 is unhealthy`؛ log ربات: `Configuration error in environment variables: BOT_TOKEN (value_error), OWNER_TELEGRAM_ID (int_parsing), DATA_ENCRYPTION_KEY (missing)`. سرویس `bot` پس از آن با `docker compose stop bot` متوقف شد |
+
+### آزمون دستی برش ۳ در تلگرام (به‌عهدهٔ مالک)
+
+پیش‌نیاز: پیش‌نیاز برش ۲، و یک حساب تلگرام دوم برای نقش وکیل (و ترجیحاً سومی برای مراجع). سپس `make up`، `make migrate` و `make seed`.
+
+| # | گام | نتیجهٔ مورد انتظار | AC |
+|---|---|---|---|
+| ۱ | با حساب مالک: `/staff` | «پنل کارکنان»، نقش «مالک»، آخرین ارتباط با تلگرام، دکمه‌های «صف درخواست‌ها»، «جست‌وجوی کد پیگیری»، «کارکنان» و «وکیل‌ها و خدمت‌ها» | AC-10 |
+| ۲ | با حساب مراجع: `/staff` | همان پاسخ متن ناشناخته؛ هیچ نشانی از پنل | AC-04 |
+| ۳ | مالک: «وکیل‌ها و خدمت‌ها» → خدمت نمونه | «غیرفعال» و فهرست کمبودها: پروانه تأیید نشده، وکیل به حساب تلگرام وصل نیست. «فعال کردن» رد می‌شود | AC-26 |
+| ۴ | مالک: وکیل نمونه → «لینک دعوت برای این وکیل»؛ لینک را به حساب دوم بفرستید و آن را باز کنید | حساب دوم «به کارکنان دفتر پیوستید» با نقش «مدیر پرونده»؛ مالک اعلان پیوستن می‌گیرد. باز کردن دوبارهٔ لینک با حساب دیگر: «این لینک دعوت معتبر نیست…» | AC-26 |
+| ۵ | مالک: «تأیید پروانه» → «بله، تأیید می‌کنم»، سپس خدمت → «فعال کردن» | «پروانه تأیید شد» و «خدمت فعال شد». حساب مراجع حالا فرم را می‌بیند | AC-26 |
+| ۶ | مراجع یک درخواست ثبت می‌کند | وکیل اعلان «درخواست تازه» با دکمهٔ «باز کردن پرونده» می‌گیرد | AC-10 |
+| ۷ | وکیل پرونده را باز می‌کند و «مدرک ۱» را می‌زند | پیام و فایل قابل بازارسال یا ذخیره نیستند (protected)؛ پس از ۲۴ ساعت پاک می‌شوند | AC-10 |
+| ۸ | وکیل «درخواست اطلاعات» → پرسش → «فرستادن پرسش»؛ مراجع «پاسخ دادن»، متن و یک فایل، «فرستادن پاسخ» | در «درخواست‌های من» وضعیت «منتظر پاسخ شما» و بعد «در انتظار بررسی»؛ پاسخ و مدرک تازه در پرونده | AC-11 |
+| ۹ | وکیل «پیشنهاد هزینه»: مبلغ با رقم فارسی، دامنه، «۷ روز»، «فرستادن پیشنهاد» | مراجع پیشنهاد را با مبلغ و دامنه و دکمه‌های پذیرش و نپذیرفتن می‌گیرد | AC-11 |
+| ۱۰ | مراجع «پذیرفتن» → «بله، می‌پذیرم» → «فرستادن شمارهٔ من» | «گام بعد» (TODO_OWNER)، سؤال تلفن با دکمهٔ پایین، سپس «شماره ذخیره شد» و منوی اصلی؛ وکیل تلفن را در پرونده می‌بیند | AC-11 |
+| ۱۱ | با درخواست دومی از مراجع: مراجع ربات را Stop کند و وکیل یک پرسش بفرستد | پس از چند ثانیه، پرونده «هشدار: ۱ پیام به مراجع نرسید…» و صفحهٔ اول کارکنان «پیام‌هایی که به مراجع نرسید: ۱» نشان می‌دهند | — |
+| ۱۲ | مالک: «کارکنان» → وکیل → «غیرفعال کردن» → تأیید | «دسترسی برداشته شد.»؛ خدمت غیرفعال می‌شود؛ `/staff` وکیل دیگر کار نمی‌کند. (برای کار دوباره، دعوت تازه لازم است) | AC-04، AC-26 |
+| ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ پرسش، پاسخ، مبلغ، دامنه یا تلفنی | — |

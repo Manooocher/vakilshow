@@ -645,7 +645,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 
 ## برش ۳: پنل کارکنان، صف، پرونده، درخواست اطلاعات، پیشنهاد هزینه، پذیرش و رد، گیت پروانه
 
-وضعیت: طراحی برای بازبینی مالک و در حال پیاده‌سازی. دلیل‌های ردکردن، روزهای اعتبار پیشنهاد و متن رضایت تلفن پیشنهاد سازنده است.
+وضعیت: پیاده‌سازی‌شده و منتظر بازبینی متن توسط مالک. دلیل‌های ردکردن، روزهای اعتبار پیشنهاد و متن رضایت تلفن پیشنهاد سازنده است (A-18 تا A-20 در `docs/decisions.md`).
 
 ### قواعد
 
@@ -719,8 +719,8 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | م۶ | وکیل پیشنهاد را فرستاد | `QUOTE_OFFER` | `BTN_ACCEPT_QUOTE`، `BTN_DECLINE_QUOTE` | پیام جدید (اعلان) |
 | م۷ | «پذیرفتن پیشنهاد» | `QUOTE_ACCEPT_CONFIRM` | `BTN_CONFIRM_ACCEPT`، `BTN_BACK` → م۶ | ویرایش |
 | م۸ | «بله، می‌پذیرم» | `QUOTE_ACCEPTED`؛ سپس `PHONE_ASK` با صفحه‌کلید پایین؛ به وکیل `QUOTE_ACCEPTED_STAFF` | `BTN_SHARE_PHONE`، `BTN_NO_PHONE` (صفحه‌کلید پایین) | ویرایش + پیام جدید |
-| م۹ | «فرستادن شمارهٔ من» | `PHONE_SAVED` (صفحه‌کلید برداشته می‌شود) | چهار دکمهٔ منو | پیام جدید |
-| م۱۰ | «نه، شماره نمی‌فرستم» | `PHONE_DECLINED` (صفحه‌کلید برداشته می‌شود) | چهار دکمهٔ منو | پیام جدید |
+| م۹ | «فرستادن شمارهٔ من» | `PHONE_SAVED` (صفحه‌کلید پایین برداشته می‌شود)، سپس `MAIN_MENU` | پیام اول بی‌دکمه؛ پیام دوم چهار دکمهٔ منو | دو پیام جدید (تلگرام برداشتن صفحه‌کلید پایین و دکمهٔ شیشه‌ای را در یک پیام نمی‌پذیرد) |
+| م۱۰ | «نه، شماره نمی‌فرستم» | `PHONE_DECLINED` (صفحه‌کلید پایین برداشته می‌شود)، سپس `MAIN_MENU` | پیام اول بی‌دکمه؛ پیام دوم چهار دکمهٔ منو | دو پیام جدید، مثل م۹ |
 | م۱۱ | «نپذیرفتن پیشنهاد» | `QUOTE_DECLINE_CONFIRM` | `BTN_CONFIRM_DECLINE`، `BTN_BACK` → م۶ | ویرایش |
 | م۱۲ | «بله، نمی‌پذیرم» | `QUOTE_DECLINED`؛ به وکیل `QUOTE_DECLINED_STAFF` | `BTN_MY_REQUESTS`، `BTN_MAIN_MENU` | ویرایش |
 | م۱۳ | مهلت پیشنهاد گذشت (worker) | به مراجع `QUOTE_EXPIRED_NOTICE`، به وکیل `QUOTE_EXPIRED_STAFF` | `BTN_MY_REQUESTS` / `BTN_OPEN_CASE` | پیام جدید (اعلان) |
@@ -1668,7 +1668,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 دفتر کار را متوقف کرد
 ```
 
-## ماشین وضعیت درخواست خدمت (طراحی‌شده؛ پیاده‌سازی در برش‌های ۲ تا ۴)
+## ماشین وضعیت درخواست خدمت (ردیف‌های ۱ تا ۹ پیاده‌سازی‌شده در برش ۲ و ۳؛ بقیه در برش ۴)
 
 وضعیت‌های ماندگار در `service_requests.status`: `pending_review`, `needs_information`, `awaiting_customer_acceptance`, `awaiting_agreement`, `awaiting_payment`, `in_progress`, `delivered`, `closed`، و پایانی‌ها: `rejected`, `cancelled`, `quote_rejected`, `quote_expired`, `cancelled_by_office`.
 پیش‌نویس (`draft`) در `form_drafts` است، نه در این جدول.
@@ -1678,14 +1678,14 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | # | از | به | چه کسی | شرط (guard) | اعلان |
 |---|---|---|---|---|---|
 | 1 | (پیش‌نویس) | `pending_review` | مراجع | همهٔ مراحل فرم کامل؛ رضایت شرایط؛ «مهلت قانونی دارم» = خیر؛ خدمت فعال (وکیل با پروانهٔ تأییدشدهٔ OWNER)؛ پیش‌نویس در همان تراکنش حذف | به مراجع: کد پیگیری (پیام جدید). به کارکنان: درخواست جدید |
-| 2 | `pending_review` | `needs_information` | ADMIN یا OPERATOR | متن پرسش خالی نیست | به مراجع: پرسش (پیام جدید) |
+| 2 | `pending_review` | `needs_information` | ADMIN وکیلِ همان خدمت یا OWNER (OPERATOR در نسخهٔ ۱ پرونده نمی‌بیند: A-21) | متن پرسش ۱۰ تا ۱۰۰۰ نویسه؛ فقط یک پرسش باز | به مراجع: پرسش (پیام جدید) |
 | 3 | `needs_information` | `pending_review` | مراجع (فقط مالک درخواست) | پاسخ متنی یا فایل معتبر ثبت شده | به کارکنان |
 | 4 | `pending_review` | `awaiting_customer_acceptance` | ADMIN وکیلِ همان خدمت | مبلغ > ۰، دامنه، `expires_at`؛ پروانه هنوز معتبر؛ فقط یک پیشنهاد باز | به مراجع: پیشنهاد با دکمهٔ پذیرش/رد (پیام جدید) |
-| 5 | `pending_review` یا `needs_information` | `rejected` | ADMIN | دلیل از فهرست + توضیح اختیاری | به مراجع |
+| 5 | `pending_review` یا `needs_information` | `rejected` | ADMIN وکیلِ همان خدمت | دلیل از فهرست (`reason_code` در رویداد)؛ توضیح آزاد ساخته نشد؛ پرسش باز بسته می‌شود | به مراجع |
 | 6 | `awaiting_customer_acceptance` | `awaiting_agreement` | مراجع | پیشنهاد جاری و منقضی‌نشده؛ کلیک پذیرش + تأیید | به کارکنان؛ به مراجع: گام بعد و درخواست اختیاری تلفن با رضایت جدا |
 | 7 | `awaiting_customer_acceptance` | `quote_rejected` | مراجع | کلیک رد + تأیید | به کارکنان |
 | 8 | `awaiting_customer_acceptance` | `quote_expired` | سیستم (worker) | `now > expires_at` | به مراجع و کارکنان |
-| 9 | `quote_expired` | `awaiting_customer_acceptance` | ADMIN | پیشنهاد تازه با شرایط ردیف ۴ | به مراجع |
+| 9 | `quote_expired` | `awaiting_customer_acceptance` | ADMIN وکیلِ همان خدمت | پیشنهاد تازه با شرایط ردیف ۴ | به مراجع |
 | 10 | `pending_review` / `needs_information` / `awaiting_customer_acceptance` | `cancelled` | مراجع | پیش از پذیرش پیشنهاد؛ تأیید لغو | به کارکنان؛ تأیید به مراجع |
 | 11 | `awaiting_agreement` | `awaiting_payment` | ADMIN یا OPERATOR | امضای قرارداد بیرون ربات ثبت شد (تاریخ، مرجع) | به مراجع |
 | 12 | `awaiting_agreement` | `in_progress` | ADMIN | قرارداد ثبت شد و طبق قرارداد پرداخت پیش از شروع لازم نیست (با ذکر دلیل) | به مراجع |
