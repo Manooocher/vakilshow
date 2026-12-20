@@ -22,7 +22,7 @@ def buttons(markup: object) -> dict[str, str]:
     ("button", "expected_text"),
     [
         (fa.BTN_FILES, fa.FILES_EMPTY),
-        (fa.BTN_REQUEST, fa.REQUEST_COMING),
+        (fa.BTN_REQUEST, fa.REQUEST_CLOSED.format(contact=fa.OFFICE_CONTACT)),
         (fa.BTN_PRIVACY, fa.PRIVACY),
     ],
 )

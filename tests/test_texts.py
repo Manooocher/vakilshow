@@ -18,15 +18,33 @@ def constants() -> dict[str, str]:
     return {k: v for k, v in vars(fa).items() if isinstance(v, str) and not k.startswith("_")}
 
 
+# Codes stand alone on their line inside <code>, so one tap copies them (CLAUDE.md).
+CODE_LINE = re.compile(r"<code>[^<]+</code>")
+# Values inserted into other texts, not shown as lines of their own.
+INLINE_VALUES = {"FILE_KIND_PDF", "OFFICE_CONTACT"}
+
+
+class _Placeholder(dict[str, str]):
+    """Fills every {field} with a Persian word, so the test sees what the person sees."""
+
+    def __missing__(self, key: str) -> str:
+        return "CODE1234" if key == "code" else "نمونه"
+
+
 def test_every_line_starts_with_a_persian_word() -> None:
     for name, value in constants().items():
-        if name in {"FILE_KIND_PDF"}:
+        if name in INLINE_VALUES:
             continue
-        for line in value.format(
-            title="عنوان", description="توضیح", kind="PDF", size="۱", n="۱"
-        ).splitlines():
-            if line:
+        for line in value.format_map(_Placeholder()).splitlines():
+            if line and not CODE_LINE.fullmatch(line):
                 assert PERSIAN_START.match(line), f"{name}: {line!r}"
+
+
+def test_codes_stand_alone_in_code_tags() -> None:
+    for name, value in constants().items():
+        for line in value.splitlines():
+            if "{code}" in line and "<code>" in line:
+                assert line == "<code>{code}</code>", name
 
 
 def test_zwnj_after_mi_prefix() -> None:

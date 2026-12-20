@@ -21,8 +21,8 @@ def home() -> Rendered:
     return fa.MAIN_MENU, kb.main_menu()
 
 
-def request_coming() -> Rendered:
-    return fa.REQUEST_COMING, kb.back_to(Screen.HOME)
+def request_closed() -> Rendered:
+    return fa.REQUEST_CLOSED.format(contact=fa.OFFICE_CONTACT), kb.back_to(Screen.HOME)
 
 
 def privacy() -> Rendered:

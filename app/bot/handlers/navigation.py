@@ -18,7 +18,7 @@ async def to_files(callback: CallbackQuery, bot: Bot, session: AsyncSession) -> 
 
 async def to_request(callback: CallbackQuery, bot: Bot) -> None:
     await callback.answer()
-    await screens.show(callback, bot, screens.request_coming())
+    await screens.show(callback, bot, screens.request_closed())
 
 
 async def to_privacy(callback: CallbackQuery, bot: Bot) -> None:
