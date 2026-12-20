@@ -31,6 +31,7 @@ from app.models import (
 )
 from app.repositories import cases as repo
 from app.repositories import requests as requests_repo
+from app.repositories import staff as staff_repo
 from app.services import legal_services, notifications
 from app.services import staff as staff_service
 from app.services.intake import request_context
@@ -348,6 +349,12 @@ class Cases:
         action: str,
         allowed: tuple[str, ...],
     ) -> ServiceRequest | NotFound | Denied | Stale:
+        # The member row first, locked: a deactivation that commits while this press is on
+        # its way is seen here, and one that starts now waits for this change (verifier F12).
+        current = await staff_repo.get(session, member.id, lock=True)
+        if current is None or not current.is_active:
+            await session.commit()
+            return NotFound()
         request = await self._visible(session, member, request_id, lock=True)
         if request is None:
             await session.commit()
