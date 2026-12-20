@@ -1,11 +1,14 @@
 """Slice 4: OWNER notices (licence expiry, outage), backlog fixes F2, F14, F16, button sizes,
 and the AC-03 re-check over the new screens."""
 
+import argparse
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app import cli
 from app.bot.callbacks import (
     CancelAct,
     CancelRequest,
@@ -23,6 +26,7 @@ from app.bot.callbacks import (
     TicketButton,
     ViewRequest,
 )
+from app.config import Settings
 from app.crypto import Cipher
 from app.models import (
     Attachment,
@@ -106,6 +110,41 @@ async def test_no_reminder_after_a_renewal_is_verified(
     assert await lawyers.verify_licence(session, the_owner, new.id, heartbeat.now_utc()) == "ok"
     assert await reminders.licence_reminders(session, heartbeat.now_utc()) == 0
     assert await notices(session, "licence_expiring") == []
+
+
+async def test_add_licence_from_the_cli(
+    make_service: MakeService,
+    session: AsyncSession,
+    settings: Settings,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """verifier F7: a renewal for an existing lawyer, pending until the OWNER verifies it."""
+    await make_service()
+    [old] = await rows(session, ProviderLicence)
+    today = tehran_today(heartbeat.now_utc())
+
+    def args(provider_id: int, valid_until: str) -> argparse.Namespace:
+        return argparse.Namespace(
+            provider_id=provider_id,
+            licence_number="L-2",
+            issuer="کانون",
+            valid_until=valid_until,
+        )
+
+    future = jalali_date(today + timedelta(days=400))
+    assert await cli.add_licence(settings, args(old.provider_id, to_latin(future))) == 0
+    assert await cli.add_licence(settings, args(999_999, to_latin(future))) == 2
+    past = to_latin(jalali_date(today - timedelta(days=1)))
+    assert await cli.add_licence(settings, args(old.provider_id, past)) == 2
+    assert await cli.add_licence(settings, args(old.provider_id, "1404/12/30")) == 2
+    err = capsys.readouterr().err
+    assert "no provider with id 999999" in err
+    assert "has passed" in err
+    licences = await rows(session, ProviderLicence)
+    assert [(lic.licence_number, lic.status) for lic in licences] == [
+        ("L-1", "verified"),
+        ("L-2", "pending"),
+    ]
 
 
 async def test_owner_told_after_an_outage(
@@ -229,6 +268,10 @@ async def test_phone_replies_without_a_question_or_for_a_known_number(
 
 
 # Buttons
+def to_latin(text: str) -> str:
+    return text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789"))
+
+
 def test_slice4_callback_data_fits_at_its_largest() -> None:
     largest = 2**63 - 1
     packed = [Staff(act=act, id=largest, val="z" * 20).pack() for act in StaffAct]

@@ -91,11 +91,17 @@ async def add_file(settings: CoreSettings, args: argparse.Namespace) -> int:
     return 0
 
 
+EXPIRED_LICENCE = "rejected: --valid-until has passed; an expired licence cannot be verified"
+
+
 async def add_lawyer(settings: CoreSettings, args: argparse.Namespace) -> int:
     try:
         valid_until = parse_jalali(args.valid_until)
     except ValueError:
         print("rejected: --valid-until must be a Jalali date such as 1406/12/29", file=sys.stderr)
+        return 2
+    if valid_until < tehran_today(heartbeat.now_utc()):
+        print(EXPIRED_LICENCE, file=sys.stderr)
         return 2
     engine = create_engine(settings)
     try:
@@ -121,6 +127,9 @@ async def add_licence(settings: CoreSettings, args: argparse.Namespace) -> int:
         valid_until = parse_jalali(args.valid_until)
     except ValueError:
         print("rejected: --valid-until must be a Jalali date such as 1407/12/29", file=sys.stderr)
+        return 2
+    if valid_until < tehran_today(heartbeat.now_utc()):
+        print(EXPIRED_LICENCE, file=sys.stderr)
         return 2
     engine = create_engine(settings)
     try:
