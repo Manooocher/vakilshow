@@ -83,7 +83,11 @@ def file_storage(tmp_path: Path) -> FileStorage:
 def tg(sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage) -> FakeTelegram:
     recording = RecordingSession()
     bot = build_bot("123456:TEST-TOKEN-not-a-real-token-AAAAAAAAAAA", session=recording)
-    return FakeTelegram(build_dispatcher(sessionmaker, file_storage), bot, recording)
+    return FakeTelegram(
+        build_dispatcher(sessionmaker, file_storage, frozenset({"tg_channel", "ig_bio"})),
+        bot,
+        recording,
+    )
 
 
 class MakeFile(Protocol):

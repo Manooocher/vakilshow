@@ -11,9 +11,13 @@ from app.texts import fa
 
 
 async def on_start(
-    message: Message, command: CommandObject, session: AsyncSession, db_user: User
+    message: Message,
+    command: CommandObject,
+    session: AsyncSession,
+    db_user: User,
+    referral_sources: frozenset[str],
 ) -> None:
-    await users.record_start(session, db_user, command.args)
+    await users.record_start(session, db_user, command.args, referral_sources)
     await message.answer(fa.WELCOME, reply_markup=kb.main_menu())
 
 

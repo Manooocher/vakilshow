@@ -15,10 +15,12 @@ ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member"]
 
 
 def build_dispatcher(
-    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage
+    sessionmaker: async_sessionmaker[AsyncSession],
+    file_storage: FileStorage,
+    referral_sources: frozenset[str],
 ) -> Dispatcher:
     """The same dispatcher runs in production and in tests."""
-    dp = Dispatcher(file_storage=file_storage)
+    dp = Dispatcher(file_storage=file_storage, referral_sources=referral_sources)
     dp.update.outer_middleware(PrivateChatSessionMiddleware(sessionmaker))
     dp.include_routers(
         start.build_router(),

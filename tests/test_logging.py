@@ -36,6 +36,15 @@ def test_log_event_drops_free_text(captured: io.StringIO) -> None:
     assert line["note"] == "[dropped]"
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["09121234567", "/home/user/contract_ali.pdf", "Ali Rezaei", "۰۹۱۲۱۲۳۴۵۶۷", "user_09121234567"],
+)
+def test_log_event_drops_numbers_paths_and_spaces(captured: io.StringIO, value: str) -> None:
+    log_event(logging.getLogger("t"), "x.happened", field=value)
+    assert json.loads(captured.getvalue())["field"] == "[dropped]"
+
+
 def test_library_messages_have_tokens_redacted(captured: io.StringIO) -> None:
     logging.getLogger("aiohttp.client").error(
         "request to https://api.telegram.org/bot%s/getUpdates failed", TOKEN

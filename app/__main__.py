@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sys
 
-from aiogram.exceptions import TelegramUnauthorizedError
+from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
 
 from app.bot.dispatcher import ALLOWED_UPDATES, BOT_COMMANDS, build_bot, build_dispatcher
 from app.config import Settings, load
@@ -37,12 +37,16 @@ async def run(settings: Settings) -> int:
         settings.bot_token.get_secret_value(),
         proxy=proxy.get_secret_value() if proxy else None,
     )
-    dp = build_dispatcher(sessionmaker, FileStorage(settings.files_dir))
+    dp = build_dispatcher(sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources())
     stop = asyncio.Event()
     beat_task: asyncio.Task[None] | None = None
     try:
         await heartbeat.on_startup(sessionmaker, heartbeat.now_utc())
-        await bot.set_my_commands(BOT_COMMANDS)
+        try:
+            await bot.set_my_commands(BOT_COMMANDS)
+        except TelegramNetworkError:
+            # Polling retries on its own; crashing here would hide an outage in a restart loop.
+            log_event(logger, "telegram.unreachable_at_start", level=logging.WARNING)
         beat_task = asyncio.create_task(heartbeat.run(sessionmaker, bot, stop))
         # Pending updates are processed, not dropped: they are messages people sent while
         # the bot was down.

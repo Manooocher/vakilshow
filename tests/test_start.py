@@ -1,5 +1,6 @@
 """Entry from a channel link: the source is recorded, the welcome explains the bot."""
 
+import pytest
 from aiogram.methods import SendMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,11 +52,18 @@ async def test_start_without_source_records_user_only(
     assert events == []
 
 
-async def test_invalid_source_value_is_not_stored(tg: FakeTelegram, session: AsyncSession) -> None:
-    await tg.send_text(111, "/start 09121234567")
-    await tg.send_text(222, "/start Ali-Rezaei")
-    _, events = await users_and_sources(session)
-    assert {e.source_code for e in events} == {"invalid"}
+@pytest.mark.parametrize(
+    "value",
+    ["09121234567", "Ali-Rezaei", "ali_rezaei_09121234567", "tg_channel_x", "contract_ali"],
+)
+async def test_unlisted_source_value_is_not_stored(
+    tg: FakeTelegram, session: AsyncSession, value: str
+) -> None:
+    """Only codes on the allowlist are stored, so a link cannot plant a name or a number."""
+    await tg.send_text(111, f"/start {value}")
+    users, events = await users_and_sources(session)
+    assert [e.source_code for e in events] == ["other"]
+    assert users[0].first_source_code == "other"
 
 
 async def test_user_profile_is_not_stored(tg: FakeTelegram, session: AsyncSession) -> None:

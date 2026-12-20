@@ -1,5 +1,4 @@
 import logging
-import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,16 +8,16 @@ from app.repositories import users as repo
 
 logger = logging.getLogger(__name__)
 
-# Deep-link sources such as tg_channel or ig_bio. Anything else is recorded as "invalid"
-# and its value is discarded, so a crafted link cannot plant personal data in the database.
-SOURCE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
-INVALID_SOURCE = "invalid"
+# Deep-link sources come from a fixed list (REFERRAL_SOURCES). Anything else is recorded as
+# "other" and its value is discarded, so a crafted link cannot put a name or phone number
+# into the database or the logs.
+OTHER_SOURCE = "other"
 
 
-def parse_source(start_args: str | None) -> str | None:
+def parse_source(start_args: str | None, allowed: frozenset[str]) -> str | None:
     if not start_args:
         return None
-    return start_args if SOURCE_PATTERN.fullmatch(start_args) else INVALID_SOURCE
+    return start_args if start_args in allowed else OTHER_SOURCE
 
 
 async def ensure_user(session: AsyncSession, telegram_user_id: int) -> User:
@@ -27,8 +26,10 @@ async def ensure_user(session: AsyncSession, telegram_user_id: int) -> User:
     return user
 
 
-async def record_start(session: AsyncSession, user: User, start_args: str | None) -> None:
-    source = parse_source(start_args)
+async def record_start(
+    session: AsyncSession, user: User, start_args: str | None, allowed: frozenset[str]
+) -> None:
+    source = parse_source(start_args, allowed)
     if user.status != "active":
         await repo.set_status(session, user.id, "active")
     new_source = False

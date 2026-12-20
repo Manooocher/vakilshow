@@ -19,7 +19,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 TOKEN_PATTERN = re.compile(r"\d{5,15}:[A-Za-z0-9_-]{20,}")
-SAFE_STRING = re.compile(r"[A-Za-z0-9_.:/-]{0,64}")
+# Strings in events must look like codes or type names: no spaces, no paths and no runs of
+# 5+ digits (phone numbers). A Latin name would still pass, so callers pass only values from
+# fixed sets (event codes, exception type names, source codes), never user input.
+SAFE_STRING = re.compile(r"[A-Za-z0-9_.:-]{0,64}")
+LONG_NUMBER = re.compile(r"\d{5,}")
 EVENT_KEY = "event_fields"
 REDACTED = "[redacted]"
 DROPPED = "[dropped]"
@@ -38,7 +42,12 @@ def _redact(text: str) -> str:
 def _safe_value(value: object) -> object:
     if value is None or isinstance(value, bool | int | float):
         return value
-    if isinstance(value, str) and SAFE_STRING.fullmatch(value) and not TOKEN_PATTERN.search(value):
+    if (
+        isinstance(value, str)
+        and SAFE_STRING.fullmatch(value)
+        and not LONG_NUMBER.search(value)
+        and not TOKEN_PATTERN.search(value)
+    ):
         return value
     return DROPPED
 

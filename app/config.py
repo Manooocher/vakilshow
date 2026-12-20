@@ -9,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 _TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
+_SOURCE_FORMAT = re.compile(r"[a-z][a-z0-9_]{0,31}")
 DEV_DB_PASSWORD = "dev-only-password"  # noqa: S105  # local Docker network only; refused in production
 
 
@@ -25,6 +26,19 @@ class CoreSettings(BaseSettings):
     postgres_password: SecretStr = SecretStr(DEV_DB_PASSWORD)
     files_dir: Path = Path("/data/files")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Deep-link source codes the bot records, comma separated. Others are stored as "other".
+    referral_sources: str = "tg_channel,ig_bio,offline_event"
+
+    @field_validator("referral_sources")
+    @classmethod
+    def _sources_format(cls, value: str) -> str:
+        for code in value.split(","):
+            if code.strip() and not _SOURCE_FORMAT.fullmatch(code.strip()):
+                raise ValueError("source codes are lowercase letters, digits and _")
+        return value
+
+    def allowed_sources(self) -> frozenset[str]:
+        return frozenset(c.strip() for c in self.referral_sources.split(",") if c.strip())
 
     def secrets(self) -> list[str]:
         return [self.postgres_password.get_secret_value()]
