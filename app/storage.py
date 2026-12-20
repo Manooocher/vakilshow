@@ -1,0 +1,36 @@
+"""Catalogue file storage on a private volume. Paths come only from random keys."""
+
+import os
+import re
+import secrets
+from pathlib import Path
+
+_KEY = re.compile(r"[a-f0-9]{32}")
+
+
+class FileStorage:
+    def __init__(self, base_dir: Path) -> None:
+        self._base = base_dir
+
+    def _path(self, key: str) -> Path:
+        if not _KEY.fullmatch(key):
+            raise ValueError("invalid storage key")
+        return self._base / key[:2] / key
+
+    def save(self, data: bytes) -> str:
+        key = secrets.token_hex(16)
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp.replace(path)
+        return key
+
+    def read(self, key: str) -> bytes | None:
+        try:
+            return self._path(key).read_bytes()
+        except FileNotFoundError:
+            return None

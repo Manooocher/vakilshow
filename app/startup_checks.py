@@ -1,0 +1,27 @@
+"""Checks that stop a production start while owner content or test data remain."""
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import DEV_DB_PASSWORD, Settings
+from app.repositories import catalog
+from app.texts import fa
+
+MARKER = "TODO_OWNER"
+
+
+def texts_with_marker() -> list[str]:
+    return sorted(
+        name
+        for name, value in vars(fa).items()
+        if not name.startswith("_") and isinstance(value, str) and MARKER in value
+    )
+
+
+async def production_problems(settings: Settings, session: AsyncSession) -> list[str]:
+    problems = [f"text {name} still contains {MARKER}" for name in texts_with_marker()]
+    samples = await catalog.count_active_samples(session)
+    if samples:
+        problems.append(f"{samples} sample file(s) are active")
+    if settings.postgres_password.get_secret_value() == DEV_DB_PASSWORD:
+        problems.append("the development database password is in use")
+    return problems
