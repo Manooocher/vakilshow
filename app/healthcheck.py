@@ -3,14 +3,14 @@
 import asyncio
 import sys
 
-from app.config import DatabaseSettings
+from app.config import DatabaseSettings, load
 from app.db import create_engine, create_sessionmaker
 from app.repositories import heartbeat as repo
 from app.services.heartbeat import NAME, health_problems, now_utc
 
 
 async def check() -> list[str]:
-    engine = create_engine(DatabaseSettings())
+    engine = create_engine(load(DatabaseSettings))
     try:
         async with create_sessionmaker(engine)() as session:
             beat = await repo.get(session, NAME)

@@ -10,7 +10,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from app.config import Settings
+from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
 from app.repositories import catalog as catalog_repo
@@ -105,13 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("path")
     args = parser.parse_args(argv)
 
-    settings = Settings()
+    settings = load(Settings)
     configure_logging(
         settings.log_level,
-        secrets=[
-            settings.bot_token.get_secret_value(),
-            settings.postgres_password.get_secret_value(),
-        ],
+        secrets=settings.secrets(),
     )
     if args.command == "seed-samples":
         return asyncio.run(seed_samples(settings))

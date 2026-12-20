@@ -1,12 +1,14 @@
 """Settings loaded from the environment. Secrets are SecretStr and never printed."""
 
+import re
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+_TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
 DEV_DB_PASSWORD = "dev-only-password"  # noqa: S105  # local Docker network only; refused in production
 
 
@@ -38,7 +40,33 @@ class Settings(DatabaseSettings):
     owner_telegram_id: int
     files_dir: Path = Path("/data/files")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Optional: http://host:port or socks5://host:port when Telegram is reachable only
+    # through a proxy. Treated as a secret because it may contain a password.
+    telegram_proxy_url: SecretStr | None = None
+
+    @field_validator("bot_token")
+    @classmethod
+    def _token_format(cls, value: SecretStr) -> SecretStr:
+        if not _TOKEN_FORMAT.fullmatch(value.get_secret_value()):
+            raise ValueError("not a bot token from BotFather")
+        return value
+
+    def secrets(self) -> list[str]:
+        values = [self.bot_token, self.postgres_password, self.telegram_proxy_url]
+        return [v.get_secret_value() for v in values if v is not None]
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+
+def load[T: DatabaseSettings](cls: type[T]) -> T:
+    """Load settings; on error name the variables only, never their values."""
+    try:
+        return cls()
+    except ValidationError as exc:
+        problems = ", ".join(
+            f"{'.'.join(str(p) for p in err['loc']).upper()} ({err['type']})"
+            for err in exc.errors()
+        )
+        raise SystemExit(f"Configuration error in environment variables: {problems}") from None

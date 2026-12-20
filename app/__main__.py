@@ -4,8 +4,10 @@ import asyncio
 import logging
 import sys
 
+from aiogram.exceptions import TelegramUnauthorizedError
+
 from app.bot.dispatcher import ALLOWED_UPDATES, BOT_COMMANDS, build_bot, build_dispatcher
-from app.config import Settings
+from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging, log_event
 from app.services import heartbeat
@@ -30,7 +32,11 @@ async def run(settings: Settings) -> int:
             logger, "startup.not_ready_for_production", level=logging.WARNING, count=len(problems)
         )
 
-    bot = build_bot(settings.bot_token.get_secret_value())
+    proxy = settings.telegram_proxy_url
+    bot = build_bot(
+        settings.bot_token.get_secret_value(),
+        proxy=proxy.get_secret_value() if proxy else None,
+    )
     dp = build_dispatcher(sessionmaker, FileStorage(settings.files_dir))
     stop = asyncio.Event()
     beat_task: asyncio.Task[None] | None = None
@@ -51,15 +57,23 @@ async def run(settings: Settings) -> int:
 
 
 def main() -> int:
-    settings = Settings()
+    settings = load(Settings)
     configure_logging(
         settings.log_level,
-        secrets=[
-            settings.bot_token.get_secret_value(),
-            settings.postgres_password.get_secret_value(),
-        ],
+        secrets=settings.secrets(),
     )
-    return asyncio.run(run(settings))
+    try:
+        return asyncio.run(run(settings))
+    except KeyboardInterrupt:
+        return 0
+    except TelegramUnauthorizedError:
+        log_event(logger, "telegram.token_rejected", level=logging.CRITICAL)
+        return 1
+    except Exception as exc:  # logged through the redacting formatter, never as a raw traceback
+        log_event(
+            logger, "bot.crashed", level=logging.CRITICAL, exc_info=exc, error=type(exc).__name__
+        )
+        return 1
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Persian Telegram intake desk for a law office"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-    "aiogram>=3.34,<3.35",
+    "aiogram[proxy]>=3.34,<3.35",
     "sqlalchemy[asyncio]>=2.1.10,<2.2",
     "asyncpg>=0.32,<0.33",
     "alembic>=1.20,<1.21",

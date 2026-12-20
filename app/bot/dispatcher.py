@@ -1,5 +1,6 @@
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.session.base import BaseSession
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
@@ -29,7 +30,9 @@ def build_dispatcher(
     return dp
 
 
-def build_bot(token: str, session: BaseSession | None = None) -> Bot:
+def build_bot(token: str, session: BaseSession | None = None, proxy: str | None = None) -> Bot:
+    if session is None and proxy:
+        session = AiohttpSession(proxy=proxy)
     return Bot(token, session=session, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 
 
