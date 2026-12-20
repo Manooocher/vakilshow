@@ -7,18 +7,21 @@ from pathlib import Path
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import EditMessageText, SendDocument, SendMessage
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import StaffAct
+from app.crypto import Cipher
 from app.models import DocumentAccessLog, PendingMessageDeletion
 from app.services import heartbeat
 from app.storage import FileStorage
 from app.texts import fa
 from tests.case_helpers import (
+    CUSTOMER,
     case_button,
     labels,
     owner,
     rows,
+    run_worker,
     s,
     submitted,
 )
@@ -227,3 +230,74 @@ async def test_long_texts_are_shortened_to_fit_one_message(
     assert utf16_length(text) <= MESSAGE_LIMIT
     assert "…" in text
     assert text.endswith(fa.CASE_AUTO_DELETE)
+
+
+async def test_every_slice3_screen_has_a_way_out_and_menu_closes_inputs(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """AC-03 re-check: each new screen offers home, menu, back or cancel; /menu always
+    reaches the main menu and no input keeps taking text (ENG-34: it is kept, unfocused)."""
+    from app.models import LegalService, PendingInput, Provider, ProviderLicence, StaffMember
+
+    exits = {
+        fa.BTN_STAFF_HOME,
+        fa.BTN_MAIN_MENU,
+        fa.BTN_BACK,
+        fa.BTN_CANCEL,
+        fa.BTN_CASE_BACK,
+        fa.BTN_MY_REQUESTS,
+    }
+    await make_service()
+    request = await submitted(tg, session)
+    await owner(session)
+    service = (await rows(session, LegalService))[0]
+    provider = (await rows(session, Provider))[0]
+    licence = (await rows(session, ProviderLicence))[0]
+    member = next(m for m in await rows(session, StaffMember) if m.role == "ADMIN")
+    screens = {
+        LAWYER_TG: [
+            s(StaffAct.HOME),
+            s(StaffAct.QUEUE),
+            s(StaffAct.QUEUE, val="new"),
+            s(StaffAct.SEARCH),
+            s(StaffAct.ASK, request.id),
+            s(StaffAct.QUOTE, request.id),
+            s(StaffAct.REJECT, request.id),
+            s(StaffAct.REJECT_REASON, request.id, "conflict"),
+        ],
+        OWNER_TG: [
+            s(StaffAct.TEAM),
+            s(StaffAct.MEMBER, member.id),
+            s(StaffAct.DEACTIVATE, member.id),
+            s(StaffAct.LAWYERS),
+            s(StaffAct.PROVIDER, provider.id),
+            s(StaffAct.REVOKE, licence.id),
+            s(StaffAct.SERVICE, service.id),
+            s(StaffAct.INVITE, val="o"),
+        ],
+    }
+    for user, presses in screens.items():
+        for data in presses:
+            await tg.press(user, data)
+            shown = set(labels(tg.last_screen().reply_markup))
+            assert shown & exits, (data, shown)
+            await tg.send_text(user, "/menu")
+            assert tg.last_screen().text == fa.MAIN_MENU, data
+            focused = select(PendingInput.id).where(PendingInput.is_focused)
+            assert await session.scalar(focused) is None, data
+
+    # The customer side: answer screen and offer.
+    await tg.press(LAWYER_TG, s(StaffAct.ASK, request.id))
+    await tg.send_text(LAWYER_TG, "لطفاً سند مالکیت را بفرستید.")
+    from tests.case_helpers import tap
+
+    await tap(tg, LAWYER_TG, fa.BTN_SEND_QUESTION)
+    await run_worker(tg, sessionmaker, cipher)
+    await tap(tg, CUSTOMER, fa.BTN_ANSWER)
+    assert fa.BTN_MAIN_MENU in labels(tg.last_screen().reply_markup)
+    await tg.send_text(CUSTOMER, "/menu")
+    assert tg.last_screen().text == fa.MAIN_MENU
