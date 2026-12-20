@@ -92,9 +92,21 @@ async def gate_problems(session: AsyncSession, service: LegalService, now: datet
     return problems
 
 
+def _owner_read(viewer: StaffMember, what: str) -> bool:
+    """Lawyers, licences and services are the OWNER's to see; checked here as well as in the
+    handler (verifier F8)."""
+    if _owner(viewer):
+        return True
+    log_event(logger, "staff.role_denied", staff_id=viewer.id, read=what)
+    return False
+
+
 async def overview(
-    session: AsyncSession, now: datetime
+    session: AsyncSession, viewer: StaffMember, now: datetime
 ) -> tuple[Sequence[LegalService], list[ProviderView]]:
+    if not _owner_read(viewer, "lawyers"):
+        await session.commit()
+        return [], []
     services = await repo.services(session)
     providers = [await provider_view(session, p, now) for p in await repo.providers(session)]
     await session.commit()
@@ -102,8 +114,11 @@ async def overview(
 
 
 async def provider_detail(
-    session: AsyncSession, provider_id: int, now: datetime
+    session: AsyncSession, viewer: StaffMember, provider_id: int, now: datetime
 ) -> ProviderView | None:
+    if not _owner_read(viewer, "provider"):
+        await session.commit()
+        return None
     provider = await repo.provider(session, provider_id)
     view = None if provider is None else await provider_view(session, provider, now)
     await session.commit()
@@ -111,8 +126,11 @@ async def provider_detail(
 
 
 async def service_detail(
-    session: AsyncSession, service_id: int, now: datetime
+    session: AsyncSession, viewer: StaffMember, service_id: int, now: datetime
 ) -> ServiceView | None:
+    if not _owner_read(viewer, "service"):
+        await session.commit()
+        return None
     service = await repo.service(session, service_id)
     if service is None:
         await session.commit()
@@ -127,11 +145,15 @@ async def service_detail(
 
 
 async def provider_of_licence(
-    session: AsyncSession, licence_id: int, now: datetime
+    session: AsyncSession, viewer: StaffMember, licence_id: int, now: datetime
 ) -> ProviderView | None:
     """The lawyer whose current licence this is; None for an older or unknown licence."""
     licence = await repo.licence(session, licence_id, lock=False)
-    view = None if licence is None else await provider_detail(session, licence.provider_id, now)
+    view = (
+        None
+        if licence is None
+        else await provider_detail(session, viewer, licence.provider_id, now)
+    )
     if view is None or view.licence is None or view.licence.id != licence_id:
         await session.commit()
         return None
@@ -276,6 +298,37 @@ async def add_lawyer(
     await session.commit()
     log_event(logger, "provider.added", provider_id=provider.id)
     return provider
+
+
+async def add_licence(
+    session: AsyncSession,
+    *,
+    provider_id: int,
+    licence_number: str,
+    issuing_body: str,
+    valid_until: date,
+) -> ProviderLicence:
+    """A renewed (or corrected) licence for an existing lawyer, waiting for an OWNER to
+    verify it. A verified licence never changes (migration 0005); a new one replaces it in
+    the panel once verified (verifier F7)."""
+    if not licence_number.strip() or not issuing_body.strip():
+        raise InvalidInputError("licence number and issuing body are required")
+    provider = await repo.provider(session, provider_id)
+    if provider is None:
+        raise InvalidInputError(f"no provider with id {provider_id}")
+    licence = ProviderLicence(
+        provider_id=provider.id,
+        licence_number=licence_number.strip(),
+        issuing_body=issuing_body.strip(),
+        valid_until=valid_until,
+        status="pending",
+    )
+    session.add(licence)
+    await session.flush()
+    await repo.audit(session, "licence.added", "provider", provider.id)
+    await session.commit()
+    log_event(logger, "licence.added", provider_id=provider.id, licence_id=licence.id)
+    return licence
 
 
 async def set_service(

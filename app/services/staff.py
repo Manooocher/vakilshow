@@ -231,7 +231,11 @@ async def accept_invite(
 
 
 # Team
-async def team(session: AsyncSession) -> Sequence[StaffMember]:
+async def team(session: AsyncSession, viewer: StaffMember) -> Sequence[StaffMember]:
+    """The OWNER's team list; nobody else's (verifier F8)."""
+    if viewer.role != "OWNER" or not viewer.is_active:
+        log_event(logger, "staff.role_denied", staff_id=viewer.id, read="team")
+        return []
     return await repo.list_active(session)
 
 
@@ -241,7 +245,10 @@ class MemberView:
     provider_name: str | None
 
 
-async def member(session: AsyncSession, staff_id: int) -> MemberView | None:
+async def member(session: AsyncSession, viewer: StaffMember, staff_id: int) -> MemberView | None:
+    if viewer.role != "OWNER" or not viewer.is_active:
+        log_event(logger, "staff.role_denied", staff_id=viewer.id, read="member")
+        return None
     found = await repo.get(session, staff_id)
     if found is None or not found.is_active:
         return None

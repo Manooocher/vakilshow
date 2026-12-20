@@ -4,8 +4,9 @@ and the bot was down (docs/ux/flows.md, برش ۴, «اعلان‌های مال�
 import logging
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.logging import log_event
 from app.models import ProviderLicence
@@ -29,10 +30,17 @@ async def licence_reminders(session: AsyncSession, now: datetime) -> int:
         await session.commit()
         return 0
     today = tehran_today(now)
+    renewed = aliased(ProviderLicence)
     stmt = select(ProviderLicence).where(
         ProviderLicence.status == "verified",
         ProviderLicence.valid_until >= today,
         ProviderLicence.valid_until <= today + timedelta(days=max(LICENCE_THRESHOLDS)),
+        # No reminder once a later licence of the same lawyer is verified (a renewal).
+        ~exists().where(
+            renewed.provider_id == ProviderLicence.provider_id,
+            renewed.status == "verified",
+            renewed.valid_until > ProviderLicence.valid_until,
+        ),
     )
     queued = 0
     for licence in (await session.scalars(stmt)).all():

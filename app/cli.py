@@ -5,6 +5,8 @@ python -m app.cli generate-key            print a new DATA_ENCRYPTION_KEY
 python -m app.cli add-file --code C --title T --description D PATH.pdf
 python -m app.cli check-config            list what blocks a production start
 python -m app.cli add-lawyer --name N --licence-number L --issuer I --valid-until 1406/12/29
+python -m app.cli add-licence --provider-id P --licence-number L --issuer I --valid-until 1407/12/29
+                                          (a renewal; the OWNER verifies it in /staff)
 python -m app.cli set-service --code C --provider-id P --title T --description D \
     --out-of-scope O --documents R      (creates it inactive; the OWNER activates it in /staff)
 """
@@ -114,6 +116,31 @@ async def add_lawyer(settings: CoreSettings, args: argparse.Namespace) -> int:
     return 0
 
 
+async def add_licence(settings: CoreSettings, args: argparse.Namespace) -> int:
+    try:
+        valid_until = parse_jalali(args.valid_until)
+    except ValueError:
+        print("rejected: --valid-until must be a Jalali date such as 1407/12/29", file=sys.stderr)
+        return 2
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            licence = await lawyers.add_licence(
+                session,
+                provider_id=args.provider_id,
+                licence_number=args.licence_number,
+                issuing_body=args.issuer,
+                valid_until=valid_until,
+            )
+    except lawyers.InvalidInputError as exc:
+        print(f"rejected: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        await engine.dispose()
+    print(f"added licence id={licence.id} (pending: verify it in /staff)")
+    return 0
+
+
 async def set_service(settings: CoreSettings, args: argparse.Namespace) -> int:
     engine = create_engine(settings)
     try:
@@ -169,6 +196,11 @@ def main(argv: list[str] | None = None) -> int:
     lawyer.add_argument("--licence-number", required=True)
     lawyer.add_argument("--issuer", required=True)
     lawyer.add_argument("--valid-until", required=True, help="Jalali date, e.g. 1406/12/29")
+    renew = sub.add_parser("add-licence")
+    renew.add_argument("--provider-id", type=int, required=True)
+    renew.add_argument("--licence-number", required=True)
+    renew.add_argument("--issuer", required=True)
+    renew.add_argument("--valid-until", required=True, help="Jalali date, e.g. 1407/12/29")
     service = sub.add_parser("set-service")
     service.add_argument("--code", required=True)
     service.add_argument("--provider-id", type=int, required=True)
@@ -194,6 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(add_file(settings, args))
     if args.command == "add-lawyer":
         return asyncio.run(add_lawyer(settings, args))
+    if args.command == "add-licence":
+        return asyncio.run(add_licence(settings, args))
     if args.command == "set-service":
         return asyncio.run(set_service(settings, args))
     return asyncio.run(check_config(settings))

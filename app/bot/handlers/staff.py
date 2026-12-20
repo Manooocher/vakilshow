@@ -321,7 +321,7 @@ async def announce_done(
 
 # OWNER: team
 async def _team(ctx: Ctx, toast: str | None = None) -> None:
-    await _show(ctx, cs.team(await staff_service.team(ctx.session)), toast)
+    await _show(ctx, cs.team(await staff_service.team(ctx.session, ctx.member)), toast)
 
 
 async def _invite(ctx: Ctx) -> None:
@@ -346,7 +346,7 @@ async def _invite(ctx: Ctx) -> None:
 
 
 async def _member(ctx: Ctx) -> None:
-    view = await staff_service.member(ctx.session, ctx.data.id)
+    view = await staff_service.member(ctx.session, ctx.member, ctx.data.id)
     await ctx.session.commit()
     if view is None:
         await _team(ctx, fa.STAFF_STALE_TOAST)
@@ -365,13 +365,13 @@ async def _deactivate_yes(ctx: Ctx) -> None:
 
 # OWNER: lawyers and services
 async def _lawyers(ctx: Ctx, toast: str | None = None) -> None:
-    services, providers = await lawyers.overview(ctx.session, ctx.now)
+    services, providers = await lawyers.overview(ctx.session, ctx.member, ctx.now)
     await _show(ctx, cs.lawyers_home(services, providers), toast)
 
 
 async def _provider(ctx: Ctx, provider_id: int | None = None, toast: str | None = None) -> None:
     view = await lawyers.provider_detail(
-        ctx.session, ctx.data.id if provider_id is None else provider_id, ctx.now
+        ctx.session, ctx.member, ctx.data.id if provider_id is None else provider_id, ctx.now
     )
     if view is None:
         await _lawyers(ctx, fa.STAFF_STALE_TOAST)
@@ -382,7 +382,7 @@ async def _provider(ctx: Ctx, provider_id: int | None = None, toast: str | None 
 async def _licence_confirm(
     ctx: Ctx, status: str, render: Callable[[lawyers.ProviderView], cs.Rendered]
 ) -> None:
-    view = await lawyers.provider_of_licence(ctx.session, ctx.data.id, ctx.now)
+    view = await lawyers.provider_of_licence(ctx.session, ctx.member, ctx.data.id, ctx.now)
     if view is None or view.licence is None or view.licence.status != status:
         await _lawyers(ctx, fa.STAFF_STALE_TOAST)
         return
@@ -398,7 +398,7 @@ async def _revoke(ctx: Ctx) -> None:
 
 
 async def _licence_change(ctx: Ctx, change: str) -> None:
-    before = await lawyers.provider_of_licence(ctx.session, ctx.data.id, ctx.now)
+    before = await lawyers.provider_of_licence(ctx.session, ctx.member, ctx.data.id, ctx.now)
     await ctx.session.commit()
     if change == "verify":
         result = await lawyers.verify_licence(ctx.session, ctx.member, ctx.data.id, ctx.now)
@@ -445,7 +445,7 @@ async def _invite_lawyer(ctx: Ctx) -> None:
 
 
 async def _service(ctx: Ctx, toast: str | None = None) -> None:
-    view = await lawyers.service_detail(ctx.session, ctx.data.id, ctx.now)
+    view = await lawyers.service_detail(ctx.session, ctx.member, ctx.data.id, ctx.now)
     if view is None:
         await _lawyers(ctx, fa.STAFF_STALE_TOAST)
         return
