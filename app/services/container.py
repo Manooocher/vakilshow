@@ -8,6 +8,7 @@ from app.services.customer_cases import CustomerCases
 from app.services.documents import DocumentStore
 from app.services.inputs import Inputs
 from app.services.intake import Intake
+from app.services.support import Support
 from app.storage import FileStorage
 
 
@@ -19,6 +20,7 @@ class AppServices:
     inputs: Inputs
     cases: Cases
     customer_cases: CustomerCases
+    support: Support
 
 
 def build_services(cipher: Cipher, upload_storage: FileStorage) -> AppServices:
@@ -29,6 +31,7 @@ def build_services(cipher: Cipher, upload_storage: FileStorage) -> AppServices:
         documents=documents,
         intake=Intake(cipher, documents),
         inputs=inputs,
-        cases=Cases(cipher),
+        cases=Cases(cipher, documents),
         customer_cases=CustomerCases(cipher, documents, inputs),
+        support=Support(cipher, documents, inputs),
     )
