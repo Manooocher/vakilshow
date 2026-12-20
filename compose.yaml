@@ -1,0 +1,107 @@
+name: intake-bot
+
+x-db-env: &db-env
+  DATABASE_USER: app
+  DATABASE_NAME: app
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-password}
+
+services:
+  db:
+    image: public.ecr.aws/docker/library/postgres:18.7-trixie
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-password}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      target: runtime
+    image: intake-bot:local
+    environment:
+      <<: *db-env
+      DATABASE_HOST: db
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  bot:
+    image: intake-bot:local
+    env_file: .env
+    environment:
+      <<: *db-env
+      DATABASE_HOST: db
+      FILES_DIR: /data/files
+    volumes:
+      - files:/data/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+    restart: unless-stopped
+
+  db-test:
+    profiles: ["test"]
+    image: public.ecr.aws/docker/library/postgres:18.7-trixie
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app_test
+      POSTGRES_PASSWORD: test-only-password
+    tmpfs:
+      - /var/lib/postgresql
+    networks: [testnet]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  test:
+    profiles: ["test"]
+    build:
+      context: .
+      target: dev
+    image: intake-bot:dev
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      APP_ENV: test
+      BOT_TOKEN: "123456:TEST-TOKEN-not-a-real-token-AAAAAAAAAAA"
+      OWNER_TELEGRAM_ID: "1000"
+      DATABASE_HOST: db-test
+      DATABASE_USER: app
+      DATABASE_NAME: app_test
+      POSTGRES_PASSWORD: test-only-password
+      FILES_DIR: /tmp/files
+      MYPY_CACHE_DIR: /tmp/mypy_cache
+      RUFF_CACHE_DIR: /tmp/ruff_cache
+    command: ["pytest", "-p", "no:cacheprovider"]
+    networks: [testnet]
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+networks:
+  # The test network has no route out: tests cannot reach Telegram or anything else.
+  testnet:
+    internal: true
+
+volumes:
+  pgdata:
+  files:

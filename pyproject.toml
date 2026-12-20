@@ -1,0 +1,49 @@
+[project]
+name = "intake-bot"
+version = "0.1.0"
+description = "Persian Telegram intake desk for a law office"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "aiogram>=3.34,<3.35",
+    "sqlalchemy[asyncio]>=2.1.10,<2.2",
+    "asyncpg>=0.32,<0.33",
+    "alembic>=1.20,<1.21",
+    "pydantic-settings>=2.16,<2.17",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "ruff>=0.17.8,<0.18",
+    "mypy>=2.5,<3",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "ASYNC", "PT", "N"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"migrations/**" = ["N999"]
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+files = ["app", "tests", "migrations"]
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+filterwarnings = ["error"]
