@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot import form_screens as fs
 from app.crypto import Cipher
 from app.services import uploads
-from app.services.intake import file_context, name_context
+from app.services.intake import Gone, Intake, draft_context, file_context, name_context
 from app.storage import FileStorage
 from app.texts import fa
 from tests.conftest import PDF_BYTES, MakeService
@@ -21,6 +21,7 @@ from tests.form_helpers import (
     PNG_BYTES,
     attachments,
     buttons,
+    drafts,
     fill_to_documents,
     press,
     screen,
@@ -205,15 +206,19 @@ async def test_download_failure_is_explained(
 
 
 async def test_caption_is_not_stored_and_the_person_is_told(
-    at_documents: FakeTelegram, session: AsyncSession
+    at_documents: FakeTelegram, session: AsyncSession, cipher: Cipher
 ) -> None:
     tg = at_documents
     await tg.send_document(111, PDF_BYTES, caption="شمارهٔ من ۰۹۱۲۱۲۳۴۵۶۷")
     assert (screen(tg).text or "").startswith(
         fa.DOC_RECEIVED.format(n="۱") + "\n" + fa.DOC_CAPTION_IGNORED
     )
+    [draft] = await drafts(session)
+    stored = cipher.decrypt_text(draft.answers_enc, draft_context(draft.user_id, draft.service_id))
+    assert "۰۹۱۲" not in stored, "the caption is not added to the answers"
     [doc] = await attachments(session)
-    assert "۰۹۱۲".encode() not in (doc.original_name_enc or b"")
+    assert doc.original_name_enc is not None
+    assert "۰۹۱۲" not in cipher.decrypt_text(doc.original_name_enc, name_context(doc.storage_key))
 
 
 async def test_remove_document_deletes_row_and_file(
@@ -272,3 +277,83 @@ async def test_file_outside_the_form_is_not_downloaded(tg: FakeTelegram) -> None
     await tg.send_document(111, PDF_BYTES)
     assert screen(tg).text == fa.NON_TEXT_MESSAGE
     assert tg.session.downloads == []
+
+
+async def test_failure_after_the_row_is_committed_keeps_the_file(
+    at_documents: FakeTelegram,
+    session: AsyncSession,
+    intake: Intake,
+    cipher: Cipher,
+    upload_storage: FileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row and its file go together: a crash after the commit must not delete the file."""
+    [draft] = await drafts(session)
+
+    async def broken_show(*args: object) -> object:
+        raise ConnectionError("lost after commit")
+
+    monkeypatch.setattr(intake, "show", broken_show)
+    with pytest.raises(ConnectionError):
+        await intake.add_document(
+            session,
+            draft.user_id,
+            draft.id,
+            data=PDF_BYTES,
+            claimed_type=uploads.PDF,
+            original_name="a.pdf",
+            file_unique_id="u-crash",
+        )
+    [doc] = await attachments(session)
+    blob = upload_storage.read(doc.storage_key)
+    assert blob is not None
+    assert cipher.decrypt(blob, file_context(doc.storage_key)) == PDF_BYTES
+
+
+async def test_failure_before_the_commit_leaves_neither_row_nor_file(
+    at_documents: FakeTelegram,
+    session: AsyncSession,
+    intake: Intake,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    [draft] = await drafts(session)
+
+    async def broken_add(*args: object) -> object:
+        raise ConnectionError("lost before commit")
+
+    monkeypatch.setattr("app.repositories.drafts.add_attachment", broken_add)
+    with pytest.raises(ConnectionError):
+        await intake.add_document(
+            session,
+            draft.user_id,
+            draft.id,
+            data=PDF_BYTES,
+            claimed_type=uploads.PDF,
+            original_name="a.pdf",
+            file_unique_id="u-crash",
+        )
+    assert await attachments(session) == []
+    assert stored_files(tmp_path) == []
+
+
+async def test_download_finishing_after_leaving_the_form_is_not_attached(
+    at_documents: FakeTelegram, session: AsyncSession, intake: Intake, tmp_path: Path
+) -> None:
+    tg = at_documents
+    [draft] = await drafts(session)
+    await tg.send_text(111, "/menu")  # the person leaves while the file is downloading
+    outcome = await intake.add_document(
+        session,
+        draft.user_id,
+        draft.id,
+        data=PDF_BYTES,
+        claimed_type=uploads.PDF,
+        original_name="late.pdf",
+        file_unique_id="late",
+    )
+    assert isinstance(outcome, Gone)
+    assert await attachments(session) == []
+    assert stored_files(tmp_path) == []
+    [draft] = await drafts(session)
+    assert draft.is_focused is False

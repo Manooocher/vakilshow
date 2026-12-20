@@ -293,6 +293,21 @@ class Intake:
             return Gone()
         return Shown(await self._save(session, draft))
 
+    async def resume(
+        self, session: AsyncSession, user_id: int, draft_id: int, now: datetime
+    ) -> Shown | Closed | Gone:
+        """Reopen a draft to keep answering. Not while its service is closed, so nobody adds
+        documents that could not be submitted; the draft itself is kept."""
+        draft = await self._locked(session, user_id, draft_id)
+        if draft is None:
+            await self._end(session)
+            return Gone()
+        service = await services_repo.get(session, draft.service_id)
+        if service is None or not await legal_services.is_open(session, service, now):
+            await self._save(session, draft, focused=False)
+            return Closed()
+        return Shown(await self._save(session, draft))
+
     async def focused(self, session: AsyncSession, user_id: int) -> DraftView | None:
         draft = await drafts_repo.focused(session, user_id)
         return None if draft is None else await self._view(session, draft)
@@ -424,53 +439,70 @@ class Intake:
         key = self._storage.new_key()
         blob = self._cipher.encrypt(data, file_context(key))
         await asyncio.to_thread(self._storage.write, key, blob)
+        attachment = Attachment(
+            owner_user_id=user_id,
+            uploaded_by="customer",
+            storage_key=key,
+            original_name_enc=None
+            if original_name is None
+            else self._cipher.encrypt_text(original_name, name_context(key)),
+            mime_type=content_type,
+            size_bytes=len(data),
+            sha256_ciphertext=hashlib.sha256(blob).hexdigest(),
+            telegram_file_unique_id=file_unique_id,
+        )
         try:
-            outcome = await self._attach(
-                session,
-                user_id,
-                draft_id,
-                Attachment(
-                    owner_user_id=user_id,
-                    uploaded_by="customer",
-                    storage_key=key,
-                    original_name_enc=None
-                    if original_name is None
-                    else self._cipher.encrypt_text(original_name, name_context(key)),
-                    mime_type=content_type,
-                    size_bytes=len(data),
-                    sha256_ciphertext=hashlib.sha256(blob).hexdigest(),
-                    telegram_file_unique_id=file_unique_id,
-                ),
-            )
+            outcome = await self._attach(session, user_id, draft_id, attachment)
         except BaseException:
+            # Nothing was committed: the row and its file go together.
             await session.rollback()
-            await asyncio.to_thread(self._storage.delete, key)
+            await self._delete_file(key)
             raise
-        if not isinstance(outcome, Shown):
-            await asyncio.to_thread(self._storage.delete, key)
-        return outcome
+        if isinstance(outcome, int):
+            # The row is committed from here on, so the file must stay whatever happens next.
+            log_event(
+                logger,
+                "attachment.accepted",
+                draft_id=draft_id,
+                attachment_id=outcome,
+                size=attachment.size_bytes,
+            )
+            return await self.show(session, user_id, draft_id)
+        await self._delete_file(key)
+        if isinstance(outcome, Gone):
+            return outcome
+        reason, draft = outcome
+        return Rejected(reason, await self._save(session, draft))
 
     async def _attach(
         self, session: AsyncSession, user_id: int, draft_id: int, attachment: Attachment
-    ) -> Shown | Rejected | Gone:
+    ) -> int | tuple[str, FormDraft] | Gone:
+        """Add the row under the draft lock and commit. Returns the new id, or why not.
+
+        A draft that is no longer open on the documents step (the person left the form while
+        the file was downloading) takes nothing.
+        """
         draft = await self._locked(session, user_id, draft_id)
-        if draft is None or draft.step != Step.DOCUMENTS:
+        if draft is None or draft.step != Step.DOCUMENTS or not draft.is_focused:
             await self._end(session)
             return Gone()
         if await drafts_repo.count_attachments(session, draft.id) >= uploads.MAX_DOCUMENTS:
-            return Rejected("limit", await self._save(session, draft))
+            return ("limit", draft)
         attachment.draft_id = draft.id
         attachment_id = await drafts_repo.add_attachment(session, attachment)
         if attachment_id is None:
-            return Rejected("duplicate", await self._save(session, draft))
-        log_event(
-            logger,
-            "attachment.accepted",
-            draft_id=draft.id,
-            attachment_id=attachment_id,
-            size=attachment.size_bytes,
-        )
-        return Shown(await self._save(session, draft))
+            return ("duplicate", draft)
+        await drafts_repo.save(session, draft.id, step=None, answers_enc=None, focused=True)
+        await session.commit()
+        return attachment_id
+
+    async def _delete_file(self, key: str) -> None:
+        """Remove an encrypted file. A failure leaves an orphan file (encrypted, without a
+        row), which is logged and does not undo what was already committed."""
+        try:
+            await asyncio.to_thread(self._storage.delete, key)
+        except OSError:
+            log_event(logger, "attachment.file_delete_failed", level=logging.ERROR)
 
     async def remove_document(
         self, session: AsyncSession, user_id: int, draft_id: int, step: int, attachment_id: int
@@ -491,7 +523,7 @@ class Intake:
             )
             return Stale(await self._save(session, draft))
         view = await self._save(session, draft)
-        await asyncio.to_thread(self._storage.delete, key)
+        await self._delete_file(key)
         log_event(logger, "attachment.removed", draft_id=draft.id, attachment_id=attachment_id)
         return Shown(view)
 
@@ -506,7 +538,7 @@ class Intake:
         await drafts_repo.delete_draft(session, draft.id)
         await session.commit()
         for key in keys:
-            await asyncio.to_thread(self._storage.delete, key)
+            await self._delete_file(key)
         log_event(logger, "draft.discarded", draft_id=draft_id, documents=len(keys))
         return Discarded()
 
