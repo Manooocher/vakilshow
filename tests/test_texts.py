@@ -6,7 +6,16 @@ import re
 from aiogram.types import InlineKeyboardMarkup
 
 from app.bot import keyboards as kb
-from app.bot.callbacks import Screen
+from app.bot.callbacks import (
+    InputAct,
+    InputButton,
+    OfferAct,
+    OfferButton,
+    OpenAnswer,
+    Screen,
+    Staff,
+    StaffAct,
+)
 from app.models import FreeFile
 from app.persian import fa_digits, file_size
 from app.texts import fa
@@ -102,10 +111,22 @@ def test_callback_data_fits_telegram_limit() -> None:
         kb.after_submit(),
         kb.my_requests([(big_id, "x")], (big_id, 6)),
         kb.request_detail(),
+        kb.request_detail(big_id, big_id),
     ]
     for markup in markups:
         for data in all_callback_data(markup):
             assert 1 <= len(data.encode()) <= 64, data
+
+
+def test_slice3_callback_data_fits_at_its_largest() -> None:
+    """Every staff, input and offer button with the largest id and longest value."""
+    largest = 2**63 - 1
+    packed = [Staff(act=act, id=largest, val="z" * 16).pack() for act in StaffAct]
+    packed += [InputButton(input_id=largest, act=act, val="9" * 8).pack() for act in InputAct]
+    packed += [OfferButton(quote_id=largest, act=act).pack() for act in OfferAct]
+    packed.append(OpenAnswer(info_id=largest).pack())
+    for data in packed:
+        assert len(data.encode()) <= 64, data
 
 
 # SHA-256 of INTAKE_TERMS for each consent version recorded in consent_records.

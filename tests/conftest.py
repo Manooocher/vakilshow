@@ -1,5 +1,7 @@
 import hashlib
-from collections.abc import AsyncIterator
+import io
+import logging
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -17,6 +19,7 @@ from app.bot.dispatcher import build_bot, build_dispatcher
 from app.config import Settings
 from app.crypto import Cipher
 from app.db import create_engine, create_sessionmaker
+from app.logging import JsonFormatter
 from app.models import Base, FreeFile, LegalService, Provider, ProviderLicence, StaffMember
 from app.repositories import staff as staff_repo
 from app.repositories import users as users_repo
@@ -252,3 +255,18 @@ async def make_file(session: AsyncSession, file_storage: FileStorage) -> MakeFil
         return file
 
     return factory
+
+
+@pytest.fixture
+def log_stream() -> Iterator[io.StringIO]:
+    """Everything logged during the test, formatted as in production."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    root = logging.getLogger()
+    old_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    yield stream
+    root.removeHandler(handler)
+    root.setLevel(old_level)
