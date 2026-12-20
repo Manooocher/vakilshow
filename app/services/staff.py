@@ -200,6 +200,11 @@ async def accept_invite(
         member.is_active = True
         member.deactivated_at = None
         member.created_by = invite.created_by
+        # A link left from before (data older than the unlink in deactivate) goes: the
+        # member is a lawyer only of the provider this invite names, if any.
+        stale = await repo.provider_of_staff(session, member.id)
+        if stale is not None and (provider is None or stale.id != provider.id):
+            stale.staff_member_id = None
     await session.flush()
     if provider is not None:
         provider.staff_member_id = member.id
@@ -259,6 +264,9 @@ async def deactivate(
     provider = await repo.provider_of_staff(session, target.id)
     if provider is not None:
         stopped = await repo.deactivate_services_of_provider(session, provider.id)
+        # Cut the link too: only a new lawyer invite for this provider restores it, so a
+        # later plain invite does not bring the old cases back (verifier F1).
+        provider.staff_member_id = None
     await session.flush()
     await repo.audit(
         session,
@@ -266,7 +274,10 @@ async def deactivate(
         "staff_member",
         target.id,
         actor_staff_id=owner.id,
-        details={"services_stopped": len(stopped)},
+        details={
+            "services_stopped": len(stopped),
+            "provider_unlinked": 0 if provider is None else provider.id,
+        },
     )
     for service_id in stopped:
         await repo.audit(
