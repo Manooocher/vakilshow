@@ -253,7 +253,7 @@ async def test_refusals_are_logged_with_ids_only_and_no_content(
     assert {"attachment.accepted", "request.submitted", "request.access_denied"} <= names
     out = captured.getvalue()
     assert DESCRIPTION not in out
-    assert "فروشنده" not in out
+    assert fa.ROLE_BUYER not in out, "the chosen role label"
     assert "نام-محرمانه" not in out
     assert request.tracking_code not in out
 
@@ -270,3 +270,23 @@ async def test_intake_service_never_returns_a_foreign_draft(
     assert type(await intake.show(session, other, draft.id)).__name__ == "Gone"
     assert type(await intake.discard(session, other, draft.id)).__name__ == "Gone"
     assert len(await drafts(session)) == 1
+
+
+async def test_b_cannot_get_the_code_of_a_with_the_submitted_draft_id(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    """After A submits, the draft id leads to A's request only for A (owned_by_event_key)."""
+    await make_service()
+    await fill_to_documents(tg, A)
+    await tg.send_document(A, PDF_BYTES)
+    [draft] = await drafts(session)
+    await press(tg, A, fa.BTN_CONTINUE)
+    await press(tg, A, fa.BTN_SUBMIT)
+    [request] = await requests(session)
+    tg.clear()
+    await tg.press(
+        B, Form(draft_id=draft.id, step=Step.REVIEW, action=FormAction.SUBMIT, value="").pack()
+    )
+    assert tg.toasts() == [fa.EXPIRED_BUTTON_TOAST]
+    assert request.tracking_code not in all_text(tg)
+    assert len(await requests(session)) == 1

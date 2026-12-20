@@ -158,7 +158,8 @@ def discard_confirm(draft_id: int, step: int, *, restart: bool) -> InlineKeyboar
     else:
         yes = _form(fa.BTN_CONFIRM_DISCARD, draft_id, step, FormAction.CANCEL_YES)
         no = _form(fa.BTN_KEEP, draft_id, step, FormAction.CANCEL_NO)
-    return InlineKeyboardMarkup(inline_keyboard=[[yes], [no]])
+    menu = _form(fa.BTN_MAIN_MENU, draft_id, step, FormAction.MENU)
+    return InlineKeyboardMarkup(inline_keyboard=[[yes], [no], [menu]])
 
 
 def service_closed_on_submit(draft_id: int, step: int) -> InlineKeyboardMarkup:

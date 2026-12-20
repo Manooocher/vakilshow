@@ -158,15 +158,34 @@ def document_error(reason: str) -> str:
     )
 
 
+MESSAGE_LIMIT = 4096  # Telegram counts UTF-16 code units
+
+
+def utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
 def review(view: DraftView) -> Rendered:
-    text = fa.REVIEW.format(
-        service=escape(view.service.title),
-        role=LABELS["role"].get(view.answers.get("role", ""), ""),
-        contract=LABELS["contract"].get(view.answers.get("contract", ""), ""),
-        docs=fa_digits(len(view.documents)),
-        description=escape(view.answers.get("description", "")),
-        terms=fa.INTAKE_TERMS,
-    )
+    """The review screen. If the description makes the message longer than Telegram allows
+    (long terms, or emoji, which count twice), the shown copy is shortened; the stored
+    description is not."""
+
+    def render(description: str) -> str:
+        return fa.REVIEW.format(
+            service=escape(view.service.title),
+            role=LABELS["role"].get(view.answers.get("role", ""), ""),
+            contract=LABELS["contract"].get(view.answers.get("contract", ""), ""),
+            docs=fa_digits(len(view.documents)),
+            description=escape(description),
+            terms=fa.INTAKE_TERMS,
+        )
+
+    description = view.answers.get("description", "")
+    text = render(description)
+    while utf16_length(text) > MESSAGE_LIMIT and description:
+        overflow = utf16_length(text) - MESSAGE_LIMIT + 1
+        description = description[: max(len(description) - overflow, 0)]
+        text = render(description + "…")
     extra = [kb.submit_row(view.draft_id, view.step)]
     return text, kb.form_step(view.draft_id, view.step, extra=extra)
 

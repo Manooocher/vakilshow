@@ -10,11 +10,13 @@ import re
 from pathlib import Path
 
 import pytest
+from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import EditMessageText, SendMessage
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import Form, FormAction, Nav, Screen
+from app.bot.form_screens import MESSAGE_LIMIT, utf16_length
 from app.crypto import Cipher
 from app.models import ConsentRecord, FormDraft, ProviderLicence, RequestStatusEvent
 from app.services import intake as intake_module
@@ -213,9 +215,14 @@ async def test_concurrent_submit_records_one_request(
     await make_service()
     await fill_to_review(tg, 111)
     submit_button = buttons(screen(tg).reply_markup)[fa.BTN_SUBMIT]
+    tg.clear()
     await asyncio.gather(*(tg.press(111, submit_button) for _ in range(4)))
     assert len(await requests(session)) == 1
     assert len((await session.scalars(select(RequestStatusEvent))).all()) == 1
+    code_messages = [m for m in tg.of_type(SendMessage) if CODE_LINE.search(m.text or "")]
+    assert len(code_messages) == 1, "the tracking code is sent once"
+    assert fa.UNEXPECTED_ERROR not in tg.texts()
+    assert sorted(t or "" for t in tg.toasts()) == sorted([""] + [fa.ALREADY_SUBMITTED_TOAST] * 3)
 
 
 async def test_every_step_shows_progress_back_menu_and_cancel(
@@ -574,3 +581,144 @@ def test_stored_paths_have_no_names(tmp_path: Path) -> None:
     [stored] = [p for p in tmp_path.rglob("*") if p.is_file()]
     assert stored.name == key
     assert re.fullmatch(r"[0-9a-f]{32}", key)
+
+
+async def test_code_message_failure_shows_the_code_instead_of_an_error(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    """The request is committed before Telegram is asked to send the code."""
+    await make_service()
+    await fill_to_review(tg, 111)
+    submit_button = buttons(screen(tg).reply_markup)[fa.BTN_SUBMIT]
+    tg.clear()
+    tg.session.failures[SendMessage] = TelegramNetworkError(
+        method=SendMessage(chat_id=111, text="x"), message="timeout"
+    )
+    await tg.press(111, submit_button)
+    [request] = await requests(session)
+    assert fa.UNEXPECTED_ERROR not in tg.texts()
+    shown = screen(tg)
+    assert isinstance(shown, EditMessageText)
+    assert f"<code>{request.tracking_code}</code>" in (shown.text or "")
+
+
+async def test_code_message_comes_before_the_review_is_closed(
+    tg: FakeTelegram, make_service: MakeService
+) -> None:
+    await make_service()
+    await fill_to_review(tg, 111)
+    submit_button = buttons(screen(tg).reply_markup)[fa.BTN_SUBMIT]
+    tg.clear()
+    await tg.press(111, submit_button)
+    kinds = [type(r) for r in tg.requests if isinstance(r, SendMessage | EditMessageText)]
+    assert kinds == [SendMessage, EditMessageText]
+
+
+async def test_two_texts_at_once_at_the_description_step(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession, cipher: Cipher
+) -> None:
+    await make_service()
+    await open_form(tg, 111)
+    for label in (fa.ROLE_BUYER, fa.CONTRACT_SALE, fa.DEADLINE_NO):
+        await press(tg, 111, label)
+    tg.clear()
+    await asyncio.gather(tg.send_text(111, DESCRIPTION), tg.send_text(111, DESCRIPTION + " دوم"))
+    texts = tg.texts()
+    assert fa.UNKNOWN_TEXT not in texts
+    assert sum(t.startswith(fa.DESCRIPTION_SAVED) for t in texts) == 1
+    assert fa.EXPECTS_FILE in texts
+    [draft] = await drafts(session)
+    assert draft.step == Step.DOCUMENTS
+    assert draft.is_focused
+
+
+async def test_second_tap_on_restart_leaves_no_form_open_behind_the_menu(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    await make_service()
+    await open_form(tg, 111)
+    await press(tg, 111, fa.ROLE_BUYER)
+    await tg.press(111, Nav(screen=Screen.REQUEST).pack())
+    await press(tg, 111, fa.BTN_RESTART)
+    confirm = buttons(screen(tg).reply_markup)[fa.BTN_CONFIRM_DISCARD]
+    await tg.press(111, confirm)
+    tg.clear()
+    await tg.press(111, confirm)
+    assert tg.toasts() == [fa.EXPIRED_BUTTON_TOAST]
+    assert screen(tg).text == fa.MAIN_MENU
+    [draft] = await drafts(session)
+    assert draft.is_focused is False, "text typed now is not taken as an answer"
+
+
+async def test_confirm_screen_has_the_main_menu(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    await make_service()
+    await open_form(tg, 111)
+    await press(tg, 111, fa.ROLE_BUYER)
+    await press(tg, 111, fa.BTN_CANCEL_REQUEST)
+    assert fa.BTN_MAIN_MENU in buttons(screen(tg).reply_markup)
+    await press(tg, 111, fa.BTN_MAIN_MENU)
+    assert screen(tg).text == fa.MAIN_MENU_DRAFT_KEPT
+    [draft] = await drafts(session)
+    assert draft.is_focused is False
+
+
+async def test_a_draft_of_a_closed_service_cannot_be_reopened(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession
+) -> None:
+    await make_service()
+    await fill_to_documents(tg, 111)
+    await tg.send_text(111, "/menu")
+    await session.execute(update(ProviderLicence).values(status="revoked"))
+    await session.commit()
+    await tg.press(111, Nav(screen=Screen.MY_REQUESTS).pack())
+    await press(tg, 111, fa.BTN_DRAFT_ENTRY)
+    assert screen(tg).text == closed_text()
+    await tg.send_document(111, PDF_BYTES)
+    assert screen(tg).text == fa.NON_TEXT_MESSAGE
+    assert tg.session.downloads == []
+    assert len(await drafts(session)) == 1, "the draft is kept"
+
+
+@pytest.mark.parametrize("step", [Step.DESCRIPTION, Step.DOCUMENTS])
+async def test_forged_continue_without_the_answer_is_refused(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession, step: Step
+) -> None:
+    await make_service()
+    await open_form(tg, 111)
+    for label in (fa.ROLE_BUYER, fa.CONTRACT_SALE, fa.DEADLINE_NO):
+        await press(tg, 111, label)
+    if step == Step.DOCUMENTS:
+        await tg.send_text(111, DESCRIPTION)
+    [draft] = await drafts(session)
+    tg.clear()
+    await tg.press(111, Form(draft_id=draft.id, step=step, action=FormAction.NEXT).pack())
+    expected = fa.DOCS_REQUIRED_TOAST if step == Step.DOCUMENTS else fa.FORM_STALE_TOAST
+    assert tg.toasts() == [expected]
+    [draft] = await drafts(session)
+    assert draft.step == step
+
+
+async def test_review_of_the_longest_description_fits_in_one_message(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession, cipher: Cipher
+) -> None:
+    """Emoji count twice in Telegram's 4096 limit; the review shortens only what it shows."""
+    longest = "😀" * 2000
+    await make_service()
+    await open_form(tg, 111)
+    for label in (fa.ROLE_BUYER, fa.CONTRACT_SALE, fa.DEADLINE_NO):
+        await press(tg, 111, label)
+    await tg.send_text(111, longest)
+    await tg.send_document(111, PDF_BYTES)
+    await press(tg, 111, fa.BTN_CONTINUE)
+    review = screen(tg).text or ""
+    assert utf16_length(review) <= MESSAGE_LIMIT
+    assert "…" in review
+    assert fa.INTAKE_TERMS in review
+    await press(tg, 111, fa.BTN_SUBMIT)
+    [request] = await requests(session)
+    answers = json.loads(
+        cipher.decrypt(request.answers_enc, request_context(request.tracking_code))
+    )
+    assert answers["description"] == longest

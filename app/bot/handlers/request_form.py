@@ -10,8 +10,8 @@ import logging
 from typing import Any
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
-from aiogram.types import CallbackQuery, Message
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot import form_screens as fs
@@ -68,7 +68,7 @@ async def start_form(
     intake: Intake,
 ) -> None:
     outcome = await intake.start(session, db_user.id, callback_data.service_id, heartbeat.now_utc())
-    await _render(callback, bot, outcome)
+    await _render(callback, bot, outcome, session, db_user, intake)
 
 
 async def form_button(
@@ -93,7 +93,7 @@ async def form_button(
         case FormAction.BACK:
             outcome = await intake.back(session, uid, did, step)
         case FormAction.SHOW | FormAction.RESUME | FormAction.CANCEL_NO:
-            outcome = await intake.show(session, uid, did)
+            outcome = await intake.resume(session, uid, did, now)
         case FormAction.MENU:
             await intake.leave(session, uid, did)
             await callback.answer()
@@ -111,7 +111,7 @@ async def form_button(
             outcome = await _remove(session, db_user, intake, callback_data)
         case FormAction.SUBMIT:
             outcome = await intake.submit(session, uid, did, step, now)
-    await _render(callback, bot, outcome)
+    await _render(callback, bot, outcome, session, db_user, intake)
 
 
 async def _ask_before_discarding(
@@ -126,7 +126,7 @@ async def _ask_before_discarding(
     restart = data.action == FormAction.RESTART
     shown = await intake.show(session, db_user.id, data.draft_id)
     if isinstance(shown, Gone):
-        await _render(callback, bot, shown)
+        await _render(callback, bot, shown, session, db_user, intake)
         return
     if shown.view.has_content:
         await callback.answer()
@@ -136,6 +136,9 @@ async def _ask_before_discarding(
             callback,
             bot,
             await intake.restart(session, db_user.id, data.draft_id, heartbeat.now_utc()),
+            session,
+            db_user,
+            intake,
         )
     else:
         await _discard(callback, bot, session, db_user, intake, data.draft_id)
@@ -154,7 +157,7 @@ async def _discard(
         await callback.answer()
         await screens.show(callback, bot, fs.discarded())
     else:
-        await _render(callback, bot, outcome)
+        await _render(callback, bot, outcome, session, db_user, intake)
 
 
 async def _remove(
@@ -175,9 +178,19 @@ async def _stale(
     return shown if isinstance(shown, Gone) else Stale(shown.view)
 
 
-async def _render(callback: CallbackQuery, bot: Bot, outcome: Outcome) -> None:
+async def _render(
+    callback: CallbackQuery,
+    bot: Bot,
+    outcome: Outcome,
+    session: AsyncSession,
+    db_user: User,
+    intake: Intake,
+) -> None:
     match outcome:
         case Gone():
+            # The main menu is shown, so no form is open any more (a double tap on «شروع از
+            # اول» may have opened a new draft meanwhile).
+            await intake.unfocus(session, db_user.id)
             await callback.answer(fa.EXPIRED_BUTTON_TOAST)
             await screens.show(callback, bot, screens.home())
         case Closed():
@@ -202,9 +215,7 @@ async def _render(callback: CallbackQuery, bot: Bot, outcome: Outcome) -> None:
             await screens.show(callback, bot, fs.service_closed_on_submit(view))
         case Submitted(request=request, first_time=True):
             await callback.answer()
-            await screens.show(callback, bot, (fa.SUBMITTED_NOTE, None))
-            text, markup = fs.submitted(request)
-            await bot.send_message(callback.from_user.id, text, reply_markup=markup)
+            await _announce_submission(callback, bot, fs.submitted(request))
         case Submitted(request=request, first_time=False):
             # A repeated tap: the tracking code message was already sent.
             await callback.answer(fa.ALREADY_SUBMITTED_TOAST)
@@ -212,6 +223,28 @@ async def _render(callback: CallbackQuery, bot: Bot, outcome: Outcome) -> None:
         case Shown(view=view):
             await callback.answer()
             await screens.show(callback, bot, fs.step(view))
+
+
+async def _announce_submission(
+    callback: CallbackQuery, bot: Bot, rendered: tuple[str, InlineKeyboardMarkup]
+) -> None:
+    """The request is committed. The tracking code goes out as a new message first; only then
+    does the review message become SUBMITTED_NOTE. If the new message cannot be sent, the
+    code replaces the review message instead, so the person never sees a false «not done»."""
+    text, markup = rendered
+    try:
+        await bot.send_message(callback.from_user.id, text, reply_markup=markup)
+    except TelegramAPIError as exc:
+        if isinstance(exc, TelegramForbiddenError):
+            raise  # blocked the bot: the error handler records it
+        log_event(logger, "request.code_message_failed", level=logging.WARNING)
+        await screens.show(callback, bot, rendered)
+        return
+    if isinstance(callback.message, Message):
+        try:
+            await callback.message.edit_text(fa.SUBMITTED_NOTE, reply_markup=None)
+        except TelegramAPIError:
+            log_event(logger, "request.review_not_closed", level=logging.WARNING)
 
 
 # Messages while the form is open
@@ -240,8 +273,18 @@ async def on_text(
                 reply_markup=fs.description_keyboard(outcome.view),
             )
         else:
-            await message.answer(fa.UNKNOWN_TEXT, reply_markup=screens.home()[1])
+            # The draft moved on while this text was waiting (two texts sent together, or
+            # the same update twice). Answer for the step it is at now.
+            current = await intake.focused(session, db_user.id)
+            if current is None or current.step == Step.DESCRIPTION:
+                await message.answer(fa.UNKNOWN_TEXT, reply_markup=screens.home()[1])
+            else:
+                await _wrong_text(message, current)
         return
+    await _wrong_text(message, draft)
+
+
+async def _wrong_text(message: Message, draft: DraftView) -> None:
     if draft.step == Step.DOCUMENTS:
         await message.answer(fa.EXPECTS_FILE, reply_markup=fs.documents(draft)[1])
         return
