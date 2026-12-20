@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -18,6 +19,12 @@ logger = logging.getLogger(__name__)
 # Bots may send documents of up to 50 MB (Bot API sendDocument); keep a margin.
 MAX_FREE_FILE_BYTES = 45 * 1024 * 1024
 PDF_MIME = "application/pdf"
+CODE_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+MAX_TITLE = 128
+MAX_FILENAME = 128
+# AC-27: catalogue text must not carry prices or payment instructions.
+PAYMENT_WORDS = re.compile(r"قیمت|تومان|ریال|کارت|پرداخت|شماره حساب|شبا")
+CARD_NUMBER = re.compile(r"(?:\d[ -]?){16}|(?:[۰-۹][ -]?){16}")
 
 
 class InvalidFileError(ValueError):
@@ -58,8 +65,6 @@ async def start_delivery(
     if file is None:
         log_event(logger, "free_file.unavailable", user_id=user_id, file_id=file_id)
         return Unavailable()
-    if await repo.delivery_exists(session, user_id, key):
-        return AlreadySent()
     document: str | bytes
     if file.telegram_file_id:
         document = file.telegram_file_id
@@ -75,7 +80,7 @@ async def start_delivery(
             )
             return Unavailable()
         document = data
-    delivery_id = await repo.create_delivery(session, user_id, file.id, key)
+    delivery_id = await repo.reserve_delivery(session, user_id, file.id, key)
     await session.commit()
     if delivery_id is None:
         return AlreadySent()
@@ -88,8 +93,13 @@ async def finish_delivery(
     *,
     ok: bool,
     telegram_file_id: str | None = None,
+    cached_id_rejected: bool = False,
 ) -> None:
     await repo.finish_delivery(session, ready.delivery_id, ok)
+    if cached_id_rejected:
+        # Telegram file ids belong to one bot, so a token change makes the cache useless.
+        # Clearing it makes the next attempt upload the stored, verified bytes.
+        await repo.clear_telegram_file_id(session, ready.file.id)
     if ok and telegram_file_id and not ready.file.telegram_file_id:
         await repo.cache_telegram_file_id(session, ready.file.id, telegram_file_id)
     await session.commit()
@@ -113,6 +123,18 @@ def validate_pdf(filename: str, data: bytes) -> None:
         raise InvalidFileError("content is not a PDF")
 
 
+def validate_catalogue_text(*, code: str, title: str, description: str, filename: str) -> None:
+    if not CODE_PATTERN.fullmatch(code):
+        raise InvalidFileError("code must be lowercase letters, digits, - or _ (max 64)")
+    if not title.strip() or len(title) > MAX_TITLE:
+        raise InvalidFileError(f"title must be 1-{MAX_TITLE} characters")
+    if len(filename) > MAX_FILENAME:
+        raise InvalidFileError(f"file name must be at most {MAX_FILENAME} characters")
+    for value in (title, description):
+        if PAYMENT_WORDS.search(value) or CARD_NUMBER.search(value):
+            raise InvalidFileError("free files must not mention prices or payment")
+
+
 async def add_file(
     session: AsyncSession,
     storage: FileStorage,
@@ -127,6 +149,7 @@ async def add_file(
     sort_order: int = 0,
 ) -> FreeFile:
     validate_pdf(filename, data)
+    validate_catalogue_text(code=code, title=title, description=description, filename=filename)
     if await repo.get_by_code(session, code) is not None:
         raise InvalidFileError(f"a file with code {code!r} already exists")
     key = await asyncio.to_thread(storage.save, data)
@@ -144,6 +167,11 @@ async def add_file(
         sort_order=sort_order,
     )
     session.add(file)
-    await session.commit()
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        await asyncio.to_thread(storage.delete, key)  # leave no orphan file on disk
+        raise
     log_event(logger, "free_file.added", file_id=file.id, is_sample=is_sample)
     return file

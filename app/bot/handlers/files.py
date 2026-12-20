@@ -2,7 +2,7 @@ import logging
 from html import escape
 
 from aiogram import Bot, Router
-from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import BufferedInputFile, CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,7 +68,10 @@ async def get_file(
         await users.set_blocked(session, db_user, blocked=True)
         return
     except TelegramAPIError as exc:
-        await catalog.finish_delivery(session, outcome, ok=False)
+        # A cached file id that Telegram rejects (for example after a token change) is
+        # dropped so that the retry uploads the stored file.
+        rejected = isinstance(outcome.document, str) and isinstance(exc, TelegramBadRequest)
+        await catalog.finish_delivery(session, outcome, ok=False, cached_id_rejected=rejected)
         log_event(
             logger, "free_file.telegram_error", level=logging.WARNING, error=type(exc).__name__
         )

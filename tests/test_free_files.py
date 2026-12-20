@@ -1,9 +1,13 @@
 """AC-05: a free file is sent only through the allowed path and only if it is valid."""
 
+import asyncio
+import logging
+
+import pytest
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.methods import EditMessageText, SendDocument, SendMessage
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.callbacks import GetFile, Nav, OpenFile, Screen
@@ -118,15 +122,17 @@ async def test_forged_file_id_is_not_sent(tg: FakeTelegram, session: AsyncSessio
 
 
 async def test_corrupted_stored_file_is_not_sent(
-    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession, caplog: object
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession, caplog: pytest.LogCaptureFixture
 ) -> None:
     file = await make_file()
     await session.execute(update(FreeFile).values(sha256="0" * 64))
     await session.commit()
-    await tg.press(111, GetFile(file_id=file.id, nonce="abcdEFGH").pack())
+    with caplog.at_level(logging.ERROR, logger="app.services.catalog"):
+        await tg.press(111, GetFile(file_id=file.id, nonce="abcdEFGH").pack())
     assert tg.of_type(SendDocument) == []
     assert tg.toasts() == [fa.FILE_UNAVAILABLE_TOAST]
     assert await deliveries(session) == []
+    assert [r.getMessage() for r in caplog.records] == ["free_file.integrity_failed"]
 
 
 async def test_missing_stored_file_is_not_sent(
@@ -182,3 +188,107 @@ async def test_each_screen_draw_gets_a_new_key(tg: FakeTelegram, make_file: Make
     second = await open_detail(tg, file.id)
     assert first != second
     assert isinstance(tg.last_screen(), EditMessageText)
+
+
+async def test_same_button_works_again_after_a_failed_send(
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession
+) -> None:
+    """A failed attempt must not turn the original button into «already sent»."""
+    file = await make_file()
+    data = await open_detail(tg, file.id)
+    tg.session.failures[SendDocument] = TelegramBadRequest(
+        method=SendDocument(chat_id=111, document="x"), message="Bad Request: boom"
+    )
+    await tg.press(111, data)
+    tg.clear()
+    await tg.press(111, data)
+    assert len(tg.of_type(SendDocument)) == 1
+    assert tg.toasts() == [fa.FILE_SENDING_TOAST]
+    assert [d.status for d in await deliveries(session)] == ["sent"]
+
+
+async def test_abandoned_pending_delivery_can_be_retried(
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession
+) -> None:
+    """If the process died mid-send, the row stays pending; after a while the tap works again."""
+    file = await make_file()
+    data = await open_detail(tg, file.id)
+    user = (await session.scalars(select(User))).one()
+    nonce = GetFile.unpack(data).nonce
+    session.add(FileDelivery(user_id=user.id, free_file_id=file.id, idempotency_key=nonce))
+    await session.commit()
+    tg.clear()
+    await tg.press(111, data)  # fresh pending row: treated as a double tap
+    assert tg.of_type(SendDocument) == []
+    assert tg.toasts() == [fa.FILE_ALREADY_SENT_TOAST]
+    await session.execute(
+        update(FileDelivery).values(created_at=text("now() - interval '10 minutes'"))
+    )
+    await session.commit()
+    tg.clear()
+    await tg.press(111, data)
+    assert len(tg.of_type(SendDocument)) == 1
+    assert [d.status for d in await deliveries(session)] == ["sent"]
+
+
+async def test_rejected_cached_file_id_is_dropped_and_retry_uploads_the_file(
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession
+) -> None:
+    """Telegram file ids belong to one bot: after a token change the cache must not trap people."""
+    file = await make_file()
+    await session.execute(update(FreeFile).values(telegram_file_id="stale-id-from-another-bot"))
+    await session.commit()
+    tg.session.failures[SendDocument] = TelegramBadRequest(
+        method=SendDocument(chat_id=111, document="x"), message="Bad Request: wrong file identifier"
+    )
+    await tg.press(111, await open_detail(tg, file.id))
+    assert tg.of_type(SendDocument)[0].document == "stale-id-from-another-bot"
+    tg.clear()
+    await tg.press(111, await open_detail(tg, file.id))
+    sent = tg.of_type(SendDocument)
+    assert len(sent) == 1
+    assert isinstance(sent[0].document, BufferedInputFile)
+
+
+async def test_concurrent_taps_send_once(
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession
+) -> None:
+    file = await make_file()
+    data = await open_detail(tg, file.id)
+    tg.clear()
+    await asyncio.gather(*(tg.press(111, data) for _ in range(3)))
+    assert len(tg.of_type(SendDocument)) == 1
+    assert len(await deliveries(session)) == 1
+
+
+async def test_deliveries_are_kept_per_person(
+    tg: FakeTelegram, make_file: MakeFile, session: AsyncSession
+) -> None:
+    """Person B pressing a copy of person A's button gets their own delivery, not A's record."""
+    file = await make_file()
+    data = await open_detail(tg, file.id)
+    await tg.press(111, data)
+    tg.clear()
+    await tg.press(222, data)
+    assert len(tg.of_type(SendDocument)) == 1
+    assert tg.of_type(SendDocument)[0].chat_id == 222
+    rows = await deliveries(session)
+    assert len({d.user_id for d in rows}) == 2
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "f:99999999999999999999",
+        "g:99999999999999999999:abcdEFGH",
+        "f:0",
+        "f:-5",
+    ],
+)
+async def test_out_of_range_ids_are_treated_as_old_buttons(
+    tg: FakeTelegram, session: AsyncSession, data: str
+) -> None:
+    await tg.press(111, data)
+    assert tg.toasts() == [fa.EXPIRED_BUTTON_TOAST]
+    assert fa.UNEXPECTED_ERROR not in tg.texts()
+    assert tg.last_screen().text == fa.MAIN_MENU

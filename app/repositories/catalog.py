@@ -1,12 +1,14 @@
 from collections.abc import Sequence
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import FileDelivery, FreeFile
 
 LIST_LIMIT = 20
+# A pending delivery older than this is treated as abandoned (the process died mid-send).
+STALE_PENDING = text("now() - interval '2 minutes'")
 
 
 async def list_active(session: AsyncSession) -> Sequence[FreeFile]:
@@ -33,23 +35,26 @@ async def count_active_samples(session: AsyncSession) -> int:
     return int((await session.scalar(stmt)) or 0)
 
 
-async def delivery_exists(session: AsyncSession, user_id: int, key: str) -> bool:
-    stmt = select(FileDelivery.id).where(
-        FileDelivery.user_id == user_id, FileDelivery.idempotency_key == key
-    )
-    return (await session.scalars(stmt)).first() is not None
+async def active_texts(session: AsyncSession) -> list[tuple[str, str]]:
+    stmt = select(FreeFile.title, FreeFile.description).where(FreeFile.is_active.is_(True))
+    return [(title, description) for title, description in (await session.execute(stmt)).all()]
 
 
-async def create_delivery(
+async def reserve_delivery(
     session: AsyncSession, user_id: int, file_id: int, key: str
 ) -> int | None:
-    """Insert a pending delivery. Returns None if this key was already used (double tap)."""
-    stmt = (
-        insert(FileDelivery)
-        .values(user_id=user_id, free_file_id=file_id, idempotency_key=key)
-        .on_conflict_do_nothing(index_elements=["user_id", "idempotency_key"])
-        .returning(FileDelivery.id)
-    )
+    """Reserve a delivery for (user, key).
+
+    Returns None while the same key is being sent or has been sent (a double tap).
+    A failed or abandoned attempt with the same key may be retried.
+    """
+    base = insert(FileDelivery).values(user_id=user_id, free_file_id=file_id, idempotency_key=key)
+    stmt = base.on_conflict_do_update(
+        index_elements=["user_id", "idempotency_key"],
+        set_={"status": "pending", "created_at": func.now(), "sent_at": None},
+        where=(FileDelivery.status == "failed")
+        | ((FileDelivery.status == "pending") & (FileDelivery.created_at < STALE_PENDING)),
+    ).returning(FileDelivery.id)
     return (await session.scalars(stmt)).first()
 
 
@@ -67,4 +72,10 @@ async def cache_telegram_file_id(
         update(FreeFile)
         .where(FreeFile.id == file_id, FreeFile.telegram_file_id.is_(None))
         .values(telegram_file_id=telegram_file_id)
+    )
+
+
+async def clear_telegram_file_id(session: AsyncSession, file_id: int) -> None:
+    await session.execute(
+        update(FreeFile).where(FreeFile.id == file_id).values(telegram_file_id=None)
     )

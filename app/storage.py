@@ -29,6 +29,9 @@ class FileStorage:
         tmp.replace(path)
         return key
 
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
+
     def read(self, key: str) -> bytes | None:
         try:
             return self._path(key).read_bytes()
