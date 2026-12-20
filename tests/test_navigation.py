@@ -44,7 +44,12 @@ async def test_each_menu_button_edits_to_its_screen_and_back_returns_home(
     home = tg.last_screen()
     assert isinstance(home, EditMessageText)
     assert home.text == fa.MAIN_MENU
-    assert set(buttons(home.reply_markup)) == {fa.BTN_FILES, fa.BTN_REQUEST, fa.BTN_PRIVACY}
+    assert set(buttons(home.reply_markup)) == {
+        fa.BTN_FILES,
+        fa.BTN_REQUEST,
+        fa.BTN_MY_REQUESTS,
+        fa.BTN_PRIVACY,
+    }
 
 
 async def test_file_screens_lead_back_home(tg: FakeTelegram, make_file: MakeFile) -> None:
@@ -66,7 +71,12 @@ async def test_commands_always_show_the_menu(tg: FakeTelegram, command: str) -> 
     await tg.send_text(111, command)
     sent = tg.of_type(SendMessage)
     assert len(sent) == 1
-    assert set(buttons(sent[0].reply_markup)) == {fa.BTN_FILES, fa.BTN_REQUEST, fa.BTN_PRIVACY}
+    assert set(buttons(sent[0].reply_markup)) == {
+        fa.BTN_FILES,
+        fa.BTN_REQUEST,
+        fa.BTN_MY_REQUESTS,
+        fa.BTN_PRIVACY,
+    }
 
 
 async def test_cancel_with_nothing_in_progress_says_so(tg: FakeTelegram) -> None:

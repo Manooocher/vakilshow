@@ -83,6 +83,24 @@ def test_callback_data_fits_telegram_limit() -> None:
         kb.file_detail(big_id),
         kb.after_file(),
         kb.send_failed(big_id),
+        kb.intro(big_id),
+        kb.draft_found(big_id, 6),
+        kb.form_step(
+            big_id,
+            6,
+            options=[("partnership", "x")],
+            extra=[
+                kb.continue_row(big_id, 6),
+                kb.submit_row(big_id, 6),
+                *kb.remove_rows(big_id, 6, [big_id] * 10),
+            ],
+        ),
+        kb.discard_confirm(big_id, 6, restart=True),
+        kb.discard_confirm(big_id, 6, restart=False),
+        kb.service_closed_on_submit(big_id, 6),
+        kb.after_submit(),
+        kb.my_requests([(big_id, "x")], (big_id, 6)),
+        kb.request_detail(),
     ]
     for markup in markups:
         for data in all_callback_data(markup):

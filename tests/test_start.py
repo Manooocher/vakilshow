@@ -24,7 +24,7 @@ async def test_start_shows_welcome_with_menu(tg: FakeTelegram) -> None:
     assert len(sent) == 1
     assert sent[0].text == fa.WELCOME
     buttons = [b.text for row in sent[0].reply_markup.inline_keyboard for b in row]  # type: ignore[union-attr]
-    assert buttons == [fa.BTN_FILES, fa.BTN_REQUEST, fa.BTN_PRIVACY]
+    assert buttons == [fa.BTN_FILES, fa.BTN_REQUEST, fa.BTN_MY_REQUESTS, fa.BTN_PRIVACY]
 
 
 async def test_welcome_says_what_the_bot_does_not_do() -> None:

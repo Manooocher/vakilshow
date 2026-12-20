@@ -3,7 +3,7 @@
 import io
 import json
 import logging
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,7 +15,8 @@ from app.models import ServiceHeartbeat
 from app.repositories import heartbeat as hb_repo
 from app.services import heartbeat
 from app.startup_checks import production_problems, texts_with_marker
-from tests.conftest import MakeFile
+from tests.conftest import MakeFile, MakeService
+from tests.harness import FakeTelegram
 
 
 async def test_production_problems_list_owner_content_samples_and_dev_password(
@@ -139,3 +140,35 @@ async def test_beat_records_telegram_reachability(session: AsyncSession) -> None
     record = await hb_repo.get(session, "bot")
     assert record is not None
     assert record.last_telegram_ok_at == now
+
+
+async def test_sample_service_and_lawyer_block_production(
+    settings: Settings, session: AsyncSession
+) -> None:
+    from app.services import legal_services
+
+    assert await legal_services.seed_sample(session, date.today()) is True
+    assert await legal_services.seed_sample(session, date.today()) is False, "idempotent"
+    problems = await production_problems(settings, session)
+    assert "1 sample legal service(s) are active" in problems
+    assert "1 sample lawyer(s) provide an active service" in problems
+
+
+async def test_owner_marker_in_active_service_text_blocks_production(
+    settings: Settings, session: AsyncSession, make_service: MakeService
+) -> None:
+    await make_service(title="بررسی قرارداد TODO_OWNER")
+    problems = await production_problems(settings, session)
+    assert "an active legal service still contains TODO_OWNER" in problems
+
+
+async def test_seeded_sample_service_accepts_requests_in_development(
+    session: AsyncSession, tg: FakeTelegram
+) -> None:
+    from app.bot.callbacks import Nav, Screen
+    from app.services import legal_services
+    from app.texts import fa
+
+    await legal_services.seed_sample(session, date.today())
+    await tg.press(111, Nav(screen=Screen.REQUEST).pack())
+    assert (tg.last_screen().text or "").startswith(fa.SAMPLE_SERVICE_TITLE)
