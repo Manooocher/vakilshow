@@ -6,6 +6,7 @@ caller; someone else's id gets the same answer as a missing one (AC-04, AC-13).
 """
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -13,23 +14,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import Cipher
 from app.logging import log_event
-from app.models import InformationRequest, Quote, RequestStatusEvent, ServiceRequest
+from app.models import (
+    Attachment,
+    InformationRequest,
+    Quote,
+    RequestStatusEvent,
+    ServiceRequest,
+)
 from app.repositories import cases as repo
 from app.repositories import requests as requests_repo
 from app.services import notifications, uploads
 from app.services.cases import (
     answer_context,
     expire_quote,
+    note_context,
     phone_context,
     question_context,
     scope_context,
 )
 from app.services.documents import DocumentStore, check
 from app.services.inputs import ANSWER, PHONE, Inputs, InputState
+from app.services.my_requests import CANCELLABLE
 
 logger = logging.getLogger(__name__)
 
 MAX_ANSWER = 2000
+DRAFT_FILES = ("pending", "accepted")
 PHONE_CONSENT = "phone_contact"
 # Raise when PHONE_ASK in fa.py changes, so a new consent is recorded.
 PHONE_CONSENT_VERSION = 1
@@ -70,6 +80,18 @@ class AnswerEmpty:
 @dataclass(frozen=True)
 class AnswerSent:
     request: ServiceRequest
+
+
+@dataclass(frozen=True)
+class Cancelled:
+    request: ServiceRequest
+
+
+@dataclass(frozen=True)
+class ResultView:
+    request: ServiceRequest
+    note: str
+    files: Sequence[Attachment]
 
 
 @dataclass(frozen=True)
@@ -118,9 +140,14 @@ class CustomerCases:
             question=self._cipher.decrypt_text(
                 info.question_enc, question_context(info.request_id)
             ),
-            text=state.data.get("text", ""),
-            files=await repo.answer_files(session, info.id),
+            text=self._draft_text(info),
+            files=await repo.answer_files(session, info.id, DRAFT_FILES),
         )
+
+    def _draft_text(self, info: InformationRequest) -> str:
+        if info.answer_enc is None:
+            return ""
+        return self._cipher.decrypt_text(info.answer_enc, answer_context(info.request_id))
 
     async def open_answer(
         self, session: AsyncSession, user_id: int, info_id: int
@@ -178,7 +205,12 @@ class CustomerCases:
             view = await self._answer_view(session, info, state)
             await session.commit()
             return AnswerRejected("too_long", view)
-        state = await self._inputs.save(session, state, data={"text": text})
+        # Kept on the open question, not in the input: accepting another offer replaces the
+        # input but not what was typed here (verifier F16).
+        info.answer_enc = (
+            self._cipher.encrypt_text(text, answer_context(info.request_id)) if text else None
+        )
+        await session.flush()
         view = await self._answer_view(session, info, state)
         await session.commit()
         log_event(logger, "answer.text_saved", info_id=info.id)
@@ -245,11 +277,14 @@ class CustomerCases:
                 state, info, request = found
                 if attachment is None:
                     result = AnswerRejected(reason, await self._answer_view(session, info, state))
-                elif await repo.answer_files(session, info.id) >= uploads.MAX_DOCUMENTS:
+                elif (
+                    await repo.answer_files(session, info.id, DRAFT_FILES) >= uploads.MAX_DOCUMENTS
+                ):
                     result = AnswerRejected("limit", await self._answer_view(session, info, state))
                 else:
                     attachment.request_id = request.id
                     attachment.information_request_id = info.id
+                    attachment.status = "pending"  # staff see it once the answer is sent
                     if await repo.add_document(session, attachment):
                         log_event(
                             logger,
@@ -284,8 +319,8 @@ class CustomerCases:
             await session.commit()
             return found
         state, info, request = found
-        text = state.data.get("text", "")
-        if not text and await repo.answer_files(session, info.id) == 0:
+        text = self._draft_text(info)
+        if not text and await repo.answer_files(session, info.id, DRAFT_FILES) == 0:
             await session.commit()
             return AnswerEmpty()
         key = f"answer:{info.id}"
@@ -304,9 +339,7 @@ class CustomerCases:
             return Closed(request.id)
         info.status = "answered"
         info.answered_at = now
-        info.answer_enc = (
-            self._cipher.encrypt_text(text, answer_context(request.id)) if text else None
-        )
+        await repo.accept_pending_answer_files(session, info.id)
         await repo.set_status(session, request.id, "pending_review")
         await self._inputs.remove(session, state)
         service = await repo.service_of(session, request)
@@ -425,18 +458,19 @@ class CustomerCases:
         await session.commit()
         return current is not None and current.kind == PHONE
 
-    async def save_phone(self, session: AsyncSession, user_id: int, phone: str) -> bool:
+    async def save_phone(self, session: AsyncSession, user_id: int, phone: str) -> str:
         """Store the number the person shared from their own account, with its consent.
-        False if no phone question is waiting (already answered, or replaced)."""
+        Returns saved, already (this request has a number) or not_asked (no phone question
+        is waiting: already answered, or replaced) (verifier F14)."""
         state = await self._inputs.current(session, user_id, lock=True)
         if state is None or state.kind != PHONE or state.target_id is None:
             await session.commit()
-            return False
+            return "not_asked"
         request = await repo.get(session, state.target_id)
         if request is None or request.user_id != user_id:
             await self._inputs.remove(session, state)
             await session.commit()
-            return False
+            return "not_asked"
         stored = await repo.add_contact(
             session,
             user_id,
@@ -448,7 +482,7 @@ class CustomerCases:
         await self._inputs.remove(session, state)
         await session.commit()
         log_event(logger, "phone.saved", request_id=request.id, new=stored)
-        return True
+        return "saved" if stored else "already"
 
     async def decline_phone(self, session: AsyncSession, user_id: int) -> bool:
         state = await self._inputs.current(session, user_id, lock=True)
@@ -459,3 +493,62 @@ class CustomerCases:
         await session.commit()
         log_event(logger, "phone.declined", request_id=state.target_id)
         return True
+
+    # Slice 4: cancelling before acceptance, and the result
+    async def cancel(
+        self, session: AsyncSession, user_id: int, request_id: int, now: datetime
+    ) -> Cancelled | Closed | NotFound:
+        """The customer withdraws before accepting an offer: → cancelled. An open question
+        is cancelled and an open offer withdrawn; the lawyer is told."""
+        request = await repo.get(session, request_id, lock=True)
+        if request is None or request.user_id != user_id:
+            await session.commit()
+            log_event(logger, "request.not_found_for_user", user_id=user_id, request_id=request_id)
+            return NotFound()
+        if request.status not in CANCELLABLE:
+            await session.commit()
+            return Closed(request.id)
+        key = f"cancel:{request.id}"
+        if not await self._decide(session, request, "cancelled", key):
+            await session.commit()
+            return Closed(request.id)
+        await repo.close_open_questions(session, request.id, "cancelled")
+        await repo.withdraw_open_quote(session, request.id, now)
+        current = await self._inputs.current(session, user_id, lock=True)
+        if current is not None and current.kind == ANSWER:
+            info = await repo.question(session, current.target_id or 0)
+            if info is not None and info.request_id == request.id:
+                await self._inputs.remove(session, current)
+        service = await repo.service_of(session, request)
+        await notifications.notify_staff(
+            session, service, "request_cancelled_staff", request.id, key
+        )
+        await session.commit()
+        await session.refresh(request)
+        log_event(logger, "request.cancelled_by_customer", request_id=request.id)
+        return Cancelled(request)
+
+    async def result(
+        self, session: AsyncSession, user_id: int, request_id: int
+    ) -> ResultView | NotFound:
+        """The delivered result of the caller's own request."""
+        request = await repo.get(session, request_id)
+        delivery = None if request is None else await repo.delivery(session, request.id)
+        if (
+            request is None
+            or request.user_id != user_id
+            or delivery is None
+            or delivery.delivered_at is None
+        ):
+            await session.commit()
+            log_event(logger, "result.not_found_for_user", user_id=user_id, request_id=request_id)
+            return NotFound()
+        files = await repo.delivery_files(session, delivery.id)
+        note = (
+            ""
+            if delivery.note_enc is None
+            else self._cipher.decrypt_text(delivery.note_enc, note_context(request.id))
+        )
+        await session.commit()
+        log_event(logger, "result.viewed", request_id=request.id)
+        return ResultView(request, note, files)

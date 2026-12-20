@@ -13,13 +13,16 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
+    Agreement,
     Attachment,
     ConsentRecord,
     ContactDetail,
+    Delivery,
     DocumentAccessLog,
     InformationRequest,
     LegalService,
     Notification,
+    Payment,
     Quote,
     RequestStatusEvent,
     ServiceRequest,
@@ -138,9 +141,23 @@ async def close_open_questions(session: AsyncSession, request_id: int, status: s
     )
 
 
-async def answer_files(session: AsyncSession, info_id: int) -> int:
-    stmt = select(func.count()).where(Attachment.information_request_id == info_id)
+async def answer_files(
+    session: AsyncSession, info_id: int, statuses: Collection[str] = ("accepted",)
+) -> int:
+    """Files sent with an answer. Staff count only accepted ones: a file stays `pending`
+    until the customer sends the answer (verifier F2)."""
+    stmt = select(func.count()).where(
+        Attachment.information_request_id == info_id, Attachment.status.in_(statuses)
+    )
     return int((await session.scalar(stmt)) or 0)
+
+
+async def accept_pending_answer_files(session: AsyncSession, info_id: int) -> None:
+    await session.execute(
+        update(Attachment)
+        .where(Attachment.information_request_id == info_id, Attachment.status == "pending")
+        .values(status="accepted")
+    )
 
 
 async def latest_quote(session: AsyncSession, request_id: int) -> Quote | None:
@@ -269,13 +286,15 @@ async def has_document(session: AsyncSession, request_id: int, file_unique_id: s
 
 
 async def add_document(session: AsyncSession, attachment: Attachment) -> bool:
-    """Insert a file sent with an answer, unless the same Telegram file is already on the
-    request. Sets attachment.id. False for a duplicate."""
+    """Insert a file sent with an answer or a result, unless the same Telegram file is
+    already on the request. Sets attachment.id. False for a duplicate."""
     stmt = (
         insert(Attachment)
         .values(
             request_id=attachment.request_id,
             information_request_id=attachment.information_request_id,
+            delivery_id=attachment.delivery_id,
+            status=attachment.status,
             owner_user_id=attachment.owner_user_id,
             uploaded_by=attachment.uploaded_by,
             storage_key=attachment.storage_key,
@@ -293,3 +312,115 @@ async def add_document(session: AsyncSession, attachment: Attachment) -> bool:
         return False
     attachment.id = new_id
     return True
+
+
+# Slice 4: agreement, payment, delivery
+async def agreement(session: AsyncSession, request_id: int) -> Agreement | None:
+    stmt = select(Agreement).where(Agreement.request_id == request_id)
+    return (await session.scalars(stmt)).first()
+
+
+async def add_agreement(session: AsyncSession, row: Agreement) -> bool:
+    """False if the request already has one (the unique constraint decides)."""
+    stmt = (
+        insert(Agreement)
+        .values(
+            request_id=row.request_id,
+            quote_id=row.quote_id,
+            signed_on=row.signed_on,
+            payment_first=row.payment_first,
+            recorded_by=row.recorded_by,
+        )
+        .on_conflict_do_nothing(index_elements=["request_id"])
+        .returning(Agreement.id)
+    )
+    return (await session.scalars(stmt)).first() is not None
+
+
+async def payment(session: AsyncSession, request_id: int) -> Payment | None:
+    stmt = select(Payment).where(Payment.request_id == request_id, Payment.status == "verified")
+    return (await session.scalars(stmt)).first()
+
+
+async def add_payment(session: AsyncSession, row: Payment) -> bool:
+    stmt = (
+        insert(Payment)
+        .values(
+            request_id=row.request_id,
+            reference_enc=row.reference_enc,
+            verified_by=row.verified_by,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["request_id"], index_where=Payment.status == "verified"
+        )
+        .returning(Payment.id)
+    )
+    return (await session.scalars(stmt)).first() is not None
+
+
+async def delivery(
+    session: AsyncSession, request_id: int, *, lock: bool = False
+) -> Delivery | None:
+    stmt = select(Delivery).where(Delivery.request_id == request_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await session.scalars(stmt)).first()
+
+
+async def start_delivery(session: AsyncSession, request_id: int, staff_id: int) -> Delivery:
+    """The request's delivery draft, created on first use."""
+    await session.execute(
+        insert(Delivery)
+        .values(request_id=request_id, created_by=staff_id)
+        .on_conflict_do_nothing(index_elements=["request_id"])
+    )
+    found = await delivery(session, request_id, lock=True)
+    if found is None:  # impossible: inserted or already there
+        raise LookupError("delivery")
+    return found
+
+
+async def set_delivery_note(session: AsyncSession, delivery_id: int, note_enc: bytes) -> None:
+    await session.execute(
+        update(Delivery).where(Delivery.id == delivery_id).values(note_enc=note_enc)
+    )
+
+
+async def delivery_files(
+    session: AsyncSession, delivery_id: int, statuses: Collection[str] = ("accepted",)
+) -> Sequence[Attachment]:
+    stmt = (
+        select(Attachment)
+        .where(Attachment.delivery_id == delivery_id, Attachment.status.in_(statuses))
+        .order_by(Attachment.id)
+    )
+    return (await session.scalars(stmt)).all()
+
+
+async def mark_delivered(session: AsyncSession, delivery_id: int, now: datetime) -> None:
+    await session.execute(
+        update(Delivery).where(Delivery.id == delivery_id).values(delivered_at=now)
+    )
+    await session.execute(
+        update(Attachment)
+        .where(Attachment.delivery_id == delivery_id, Attachment.status == "pending")
+        .values(status="accepted")
+    )
+
+
+async def withdraw_open_quote(session: AsyncSession, request_id: int, now: datetime) -> None:
+    await session.execute(
+        update(Quote)
+        .where(Quote.request_id == request_id, Quote.status == "sent")
+        .values(status="withdrawn", decided_at=now)
+    )
+
+
+async def last_event(session: AsyncSession, request_id: int) -> RequestStatusEvent | None:
+    stmt = (
+        select(RequestStatusEvent)
+        .where(RequestStatusEvent.request_id == request_id)
+        .order_by(RequestStatusEvent.id.desc())
+        .limit(1)
+    )
+    return (await session.scalars(stmt)).first()

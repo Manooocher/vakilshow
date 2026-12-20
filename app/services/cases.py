@@ -1,5 +1,6 @@
 """Cases as staff see and work on them: queue, case view, documents, information requests,
-quotes, rejection, and quote expiry (AC-04, AC-10, AC-11).
+quotes, rejection, quote expiry (AC-04, AC-10, AC-11), and from slice 4 the agreement,
+payment, result, closing and stopping (AC-12).
 
 Every function takes the acting staff member and checks, here and not in handlers, that the
 member may see the case (staff.case_scope) and may do the action (role table in
@@ -14,26 +15,30 @@ import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import Cipher
 from app.logging import log_event
 from app.models import (
+    Agreement,
     Attachment,
     InformationRequest,
     LegalService,
+    Payment,
     Quote,
     RequestStatusEvent,
     ServiceRequest,
     StaffMember,
 )
+from app.persian import tehran_today
 from app.repositories import cases as repo
 from app.repositories import requests as requests_repo
 from app.repositories import staff as staff_repo
 from app.services import legal_services, notifications
 from app.services import staff as staff_service
+from app.services.documents import DocumentStore, check
 from app.services.intake import request_context
 
 logger = logging.getLogger(__name__)
@@ -44,26 +49,43 @@ MAX_SCOPE = 1000
 MAX_AMOUNT = 10**12  # toman, exclusive
 VALIDITY_DAYS = (3, 7, 14)
 REJECT_REASONS = ("out_of_scope", "deadline", "conflict", "capacity")
+STOP_REASONS = ("no_agreement", "no_payment", "customer_withdrew", "office_unable")
+MIN_REFERENCE = 3
+MAX_REFERENCE = 64
+MAX_NOTE = 2000
+MAX_RESULT_FILES = 5
 
 # Queue categories and the statuses in each. quote_expired waits for the lawyer, like a new
-# request. awaiting_payment and in_progress arrive in slice 4.
+# request.
 QUEUES: dict[str, tuple[str, ...]] = {
     "new": ("pending_review", "quote_expired"),
     "info": ("needs_information",),
     "offer": ("awaiting_customer_acceptance",),
-    "agreed": ("awaiting_agreement", "awaiting_payment", "in_progress"),
+    "agreed": ("awaiting_agreement", "awaiting_payment"),
+    "work": ("in_progress", "delivered"),
     "closed": (
         "rejected",
         "cancelled",
         "quote_rejected",
         "closed",
-        "delivered",
         "cancelled_by_office",
     ),
 }
-ASKABLE = ("pending_review",)
-QUOTABLE = ("pending_review", "quote_expired")
-REJECTABLE = ("pending_review", "needs_information")
+# Who may do what, and from which statuses (docs/ux/flows.md, برش ۳ and ۴).
+ALLOWED_FROM: dict[str, tuple[str, ...]] = {
+    "ask": ("pending_review",),
+    "quote": ("pending_review", "quote_expired"),
+    "reject": ("pending_review", "needs_information"),
+    "agreement": ("awaiting_agreement",),
+    "payment": ("awaiting_payment",),
+    "deliver": ("in_progress",),
+    "close": ("delivered",),
+    "stop": ("awaiting_agreement", "awaiting_payment", "in_progress"),
+}
+LAWYER_OR_OWNER = ("ask", "agreement", "payment", "stop")
+ASKABLE = ALLOWED_FROM["ask"]
+QUOTABLE = ALLOWED_FROM["quote"]
+REJECTABLE = ALLOWED_FROM["reject"]
 
 
 def question_context(request_id: int) -> str:
@@ -80,6 +102,14 @@ def scope_context(request_id: int) -> str:
 
 def phone_context(request_id: int) -> str:
     return f"contact_details.phone:{request_id}"
+
+
+def reference_context(request_id: int) -> str:
+    return f"payments.reference:{request_id}"
+
+
+def note_context(request_id: int) -> str:
+    return f"deliveries.note:{request_id}"
 
 
 # Outcomes
@@ -108,6 +138,11 @@ class Done:
     request_id: int
 
 
+@dataclass(frozen=True)
+class Invalid:
+    """The typed value breaks a rule (a date in the future, a reference too short)."""
+
+
 # Views
 @dataclass(frozen=True)
 class QuestionView:
@@ -128,6 +163,25 @@ class QuoteView:
 
 
 @dataclass(frozen=True)
+class AgreementView:
+    signed_on: date
+    payment_first: bool
+
+
+@dataclass(frozen=True)
+class PaymentView:
+    verified_at: datetime
+    reference: str
+
+
+@dataclass(frozen=True)
+class DeliveryView:
+    delivered_at: datetime | None
+    note: str
+    files: int
+
+
+@dataclass(frozen=True)
 class CaseView:
     request: ServiceRequest
     service: LegalService
@@ -139,6 +193,26 @@ class CaseView:
     phone: str | None
     undelivered: int
     actions: frozenset[str] = field(default_factory=frozenset)
+    agreement: AgreementView | None = None
+    payment: PaymentView | None = None
+    delivery: DeliveryView | None = None
+    cancelled_by_customer: bool = False
+
+
+@dataclass(frozen=True)
+class DeliveryDraft:
+    """The result as the lawyer is putting it together (ک۳۶-ک۳۹)."""
+
+    request_id: int
+    tracking_code: str
+    note: str
+    files: int
+
+
+@dataclass(frozen=True)
+class DraftRejected:
+    reason: str  # too_long, too_short, too_big, bad_type, limit, duplicate
+    draft: DeliveryDraft
 
 
 @dataclass(frozen=True)
@@ -148,8 +222,9 @@ class Overview:
 
 
 class Cases:
-    def __init__(self, cipher: Cipher) -> None:
+    def __init__(self, cipher: Cipher, documents: DocumentStore | None = None) -> None:
         self._cipher = cipher
+        self._documents = documents
 
     # Reading
     async def overview(self, session: AsyncSession, member: StaffMember) -> Overview:
@@ -198,15 +273,13 @@ class Cases:
     async def actions(
         self, session: AsyncSession, member: StaffMember, request: ServiceRequest
     ) -> frozenset[str]:
-        allowed: set[str] = set()
         lawyer = await staff_service.is_lawyer_of(session, member, request)
-        if request.status in ASKABLE and (lawyer or member.role == "OWNER"):
-            allowed.add("ask")
-        if request.status in QUOTABLE and lawyer:
-            allowed.add("quote")
-        if request.status in REJECTABLE and lawyer:
-            allowed.add("reject")
-        return frozenset(allowed)
+        owner = member.role == "OWNER"
+        return frozenset(
+            action
+            for action, statuses in ALLOWED_FROM.items()
+            if request.status in statuses and (lawyer or (owner and action in LAWYER_OR_OWNER))
+        )
 
     async def view(
         self, session: AsyncSession, member: StaffMember, request_id: int
@@ -232,11 +305,12 @@ class Cases:
             question = QuestionView(
                 asked_at=info.asked_at,
                 question=self._cipher.decrypt_text(info.question_enc, question_context(request.id)),
+                # Before it is sent, answer_enc holds the customer's unsent draft.
                 answer=None
-                if info.answer_enc is None
+                if info.answer_enc is None or info.status != "answered"
                 else self._cipher.decrypt_text(info.answer_enc, answer_context(request.id)),
                 status=info.status,
-                files=await repo.answer_files(session, info.id),
+                files=await repo.answer_files(session, info.id),  # sent files only
             )
         quote = None
         offer = await repo.latest_quote(session, request.id)
@@ -249,6 +323,10 @@ class Cases:
                 scope=self._cipher.decrypt_text(offer.scope_enc, scope_context(request.id)),
             )
         contact = await repo.contact(session, request.id)
+        signed = await repo.agreement(session, request.id)
+        paid = await repo.payment(session, request.id)
+        result = await repo.delivery(session, request.id)
+        last = await repo.last_event(session, request.id)
         return CaseView(
             request=request,
             service=await repo.service_of(session, request),
@@ -257,14 +335,38 @@ class Cases:
             question=question,
             quote=quote,
             reason_code=await repo.last_reason(session, request.id)
-            if request.status == "rejected"
+            if request.status in ("rejected", "cancelled_by_office")
             else None,
             phone=None
             if contact is None
             else self._cipher.decrypt_text(contact.phone_enc, phone_context(request.id)),
             undelivered=await repo.undelivered(session, request.id),
             actions=await self.actions(session, member, request),
+            agreement=None
+            if signed is None
+            else AgreementView(signed.signed_on, signed.payment_first),
+            payment=None
+            if paid is None
+            else PaymentView(
+                paid.verified_at,
+                self._cipher.decrypt_text(paid.reference_enc, reference_context(request.id)),
+            ),
+            delivery=None
+            if result is None or result.delivered_at is None
+            else DeliveryView(
+                result.delivered_at,
+                self._note(result.note_enc, request.id),
+                len(await repo.delivery_files(session, result.id)),
+            ),
+            cancelled_by_customer=request.status == "cancelled"
+            and last is not None
+            and last.actor_type == "customer",
         )
+
+    def _note(self, note_enc: bytes | None, request_id: int) -> str:
+        if note_enc is None:
+            return ""
+        return self._cipher.decrypt_text(note_enc, note_context(request_id))
 
     async def find(
         self, session: AsyncSession, member: StaffMember, tracking_code: str
@@ -337,8 +439,7 @@ class Cases:
         await session.commit()
         if action in allowed:
             return request
-        statuses = {"ask": ASKABLE, "quote": QUOTABLE, "reject": REJECTABLE}[action]
-        return Stale() if request.status not in statuses else Denied()
+        return Stale() if request.status not in ALLOWED_FROM[action] else Denied()
 
     # Changing state
     async def _locked_for(
@@ -543,6 +644,313 @@ class Cases:
         await session.commit()
         log_event(logger, "case.rejected", staff_id=member.id, request_id=request.id, reason=reason)
         return Done(request.id)
+
+    # Slice 4: agreement, payment, result, close, stop
+    async def record_agreement(
+        self,
+        session: AsyncSession,
+        member: StaffMember,
+        request_id: int,
+        *,
+        signed_on: date,
+        payment_first: bool,
+        now: datetime,
+    ) -> Done | NotFound | Denied | Stale | Invalid:
+        """The contract with the lawyer was signed outside the bot: awaiting_agreement →
+        awaiting_payment (payment before work) or in_progress."""
+        locked = await self._locked_for(
+            session, member, request_id, "agreement", ALLOWED_FROM["agreement"]
+        )
+        if not isinstance(locked, ServiceRequest):
+            return locked
+        request = locked
+        if not agreement_date_ok(signed_on, request.submitted_at, now):
+            await session.commit()
+            return Invalid()
+        offer = await repo.latest_quote(session, request.id)
+        if offer is None or offer.status != "accepted":  # impossible in awaiting_agreement
+            await session.commit()
+            return Stale()
+        key = f"agreement:{request.id}:v{request.version}"
+        to_status = "awaiting_payment" if payment_first else "in_progress"
+        if not await self._move(
+            session, request, to_status, key, actor_type="staff", actor_staff_id=member.id
+        ) or not await repo.add_agreement(
+            session,
+            Agreement(
+                request_id=request.id,
+                quote_id=offer.id,
+                signed_on=signed_on,
+                payment_first=payment_first,
+                recorded_by=member.id,
+            ),
+        ):
+            await session.rollback()
+            return Stale()
+        await notifications.enqueue(
+            session,
+            request.user_id,
+            "agreement_recorded",
+            {"request_id": request.id},
+            key,
+            request.id,
+        )
+        await session.commit()
+        log_event(logger, "case.agreement_recorded", staff_id=member.id, request_id=request.id)
+        return Done(request.id)
+
+    async def record_payment(
+        self, session: AsyncSession, member: StaffMember, request_id: int, reference: str
+    ) -> Done | NotFound | Denied | Stale | Invalid:
+        """The fee was seen in the office's account: awaiting_payment → in_progress."""
+        reference = reference.strip()
+        if not MIN_REFERENCE <= len(reference) <= MAX_REFERENCE:
+            await session.commit()
+            return Invalid()
+        locked = await self._locked_for(
+            session, member, request_id, "payment", ALLOWED_FROM["payment"]
+        )
+        if not isinstance(locked, ServiceRequest):
+            return locked
+        request = locked
+        key = f"payment:{request.id}:v{request.version}"
+        if not await self._move(
+            session, request, "in_progress", key, actor_type="staff", actor_staff_id=member.id
+        ) or not await repo.add_payment(
+            session,
+            Payment(
+                request_id=request.id,
+                reference_enc=self._cipher.encrypt_text(reference, reference_context(request.id)),
+                verified_by=member.id,
+            ),
+        ):
+            await session.rollback()
+            return Stale()
+        await notifications.enqueue(
+            session,
+            request.user_id,
+            "payment_recorded",
+            {"request_id": request.id},
+            key,
+            request.id,
+        )
+        await session.commit()
+        log_event(logger, "case.payment_recorded", staff_id=member.id, request_id=request.id)
+        return Done(request.id)
+
+    async def _draft(
+        self, session: AsyncSession, member: StaffMember, request_id: int
+    ) -> tuple[ServiceRequest, int, DeliveryDraft] | NotFound | Denied | Stale:
+        """The lawyer's result draft, locked, created on first use."""
+        locked = await self._locked_for(
+            session, member, request_id, "deliver", ALLOWED_FROM["deliver"]
+        )
+        if not isinstance(locked, ServiceRequest):
+            return locked
+        result = await repo.start_delivery(session, locked.id, member.id)
+        files = await repo.delivery_files(session, result.id, ("pending", "accepted"))
+        draft = DeliveryDraft(
+            locked.id, locked.tracking_code, self._note(result.note_enc, locked.id), len(files)
+        )
+        return locked, result.id, draft
+
+    async def delivery_draft(
+        self, session: AsyncSession, member: StaffMember, request_id: int
+    ) -> DeliveryDraft | NotFound | Denied | Stale:
+        found = await self._draft(session, member, request_id)
+        await session.commit()
+        return found[2] if isinstance(found, tuple) else found
+
+    async def delivery_note(
+        self, session: AsyncSession, member: StaffMember, request_id: int, note: str
+    ) -> DeliveryDraft | DraftRejected | NotFound | Denied | Stale:
+        found = await self._draft(session, member, request_id)
+        if not isinstance(found, tuple):
+            await session.commit()
+            return found
+        request, delivery_id, draft = found
+        note = note.strip()
+        if not MIN_TEXT <= len(note) <= MAX_NOTE:
+            await session.commit()
+            return DraftRejected("too_short" if len(note) < MIN_TEXT else "too_long", draft)
+        await repo.set_delivery_note(
+            session, delivery_id, self._cipher.encrypt_text(note, note_context(request.id))
+        )
+        await session.commit()
+        log_event(logger, "delivery.note_saved", request_id=request.id)
+        return DeliveryDraft(request.id, request.tracking_code, note, draft.files)
+
+    async def delivery_room(
+        self, session: AsyncSession, member: StaffMember, request_id: int, file_unique_id: str
+    ) -> DeliveryDraft | DraftRejected | NotFound | Denied | Stale:
+        """Cheap check before downloading a result file."""
+        found = await self._draft(session, member, request_id)
+        if not isinstance(found, tuple):
+            await session.commit()
+            return found
+        request, _, draft = found
+        duplicate = await repo.has_document(session, request.id, file_unique_id)
+        await session.commit()
+        if draft.files >= MAX_RESULT_FILES:
+            return DraftRejected("limit", draft)
+        if duplicate:
+            return DraftRejected("duplicate", draft)
+        return draft
+
+    async def delivery_file(
+        self,
+        session: AsyncSession,
+        member: StaffMember,
+        request_id: int,
+        *,
+        data: bytes,
+        claimed_type: str | None,
+        original_name: str | None,
+        file_unique_id: str,
+    ) -> DeliveryDraft | DraftRejected | NotFound | Denied | Stale:
+        """Check, encrypt and keep a result file as `pending` until the result is sent."""
+        if self._documents is None:
+            raise RuntimeError("Cases was built without a document store")
+        content_type, reason = check(data, claimed_type)
+        attachment = None
+        if not reason:
+            attachment = await self._documents.write(
+                data,
+                content_type,
+                owner_user_id=member.user_id,
+                original_name=original_name,
+                file_unique_id=file_unique_id,
+            )
+        try:
+            found = await self._draft(session, member, request_id)
+            result: DeliveryDraft | DraftRejected | NotFound | Denied | Stale
+            if not isinstance(found, tuple):
+                result = found
+            else:
+                request, delivery_id, draft = found
+                if attachment is None:
+                    result = DraftRejected(reason, draft)
+                elif draft.files >= MAX_RESULT_FILES:
+                    result = DraftRejected("limit", draft)
+                else:
+                    # The result belongs to the customer: they receive it and may delete it.
+                    attachment.owner_user_id = request.user_id
+                    attachment.uploaded_by = "staff"
+                    attachment.request_id = request.id
+                    attachment.delivery_id = delivery_id
+                    attachment.status = "pending"
+                    if await repo.add_document(session, attachment):
+                        log_event(
+                            logger,
+                            "delivery.file_accepted",
+                            request_id=request.id,
+                            attachment_id=attachment.id,
+                        )
+                        attachment = None
+                        result = DeliveryDraft(
+                            request.id, request.tracking_code, draft.note, draft.files + 1
+                        )
+                    else:
+                        result = DraftRejected("duplicate", draft)
+            await session.commit()
+        except BaseException:
+            await session.rollback()
+            if attachment is not None:
+                await self._documents.delete(attachment.storage_key)
+            raise
+        if attachment is not None:
+            await self._documents.delete(attachment.storage_key)
+        if reason:
+            log_event(logger, "attachment.rejected", reason=reason)
+        return result
+
+    async def deliver(
+        self, session: AsyncSession, member: StaffMember, request_id: int, now: datetime
+    ) -> Done | DeliveryDraft | NotFound | Denied | Stale:
+        """Send the result: in_progress → delivered. A draft without a note comes back
+        unchanged."""
+        found = await self._draft(session, member, request_id)
+        if not isinstance(found, tuple):
+            await session.commit()
+            return found
+        request, delivery_id, draft = found
+        if len(draft.note) < MIN_TEXT:
+            await session.commit()
+            return draft
+        key = f"deliver:{request.id}:v{request.version}"
+        if not await self._move(
+            session, request, "delivered", key, actor_type="staff", actor_staff_id=member.id
+        ):
+            await session.commit()
+            return Stale()
+        await repo.mark_delivered(session, delivery_id, now)
+        await notifications.enqueue(
+            session,
+            request.user_id,
+            "result_delivered",
+            {"request_id": request.id},
+            key,
+            request.id,
+        )
+        await session.commit()
+        log_event(logger, "case.result_delivered", staff_id=member.id, request_id=request.id)
+        return Done(request.id)
+
+    async def close(
+        self, session: AsyncSession, member: StaffMember, request_id: int
+    ) -> Done | NotFound | Denied | Stale:
+        """delivered → closed."""
+        locked = await self._locked_for(session, member, request_id, "close", ALLOWED_FROM["close"])
+        if not isinstance(locked, ServiceRequest):
+            return locked
+        request = locked
+        key = f"close:{request.id}:v{request.version}"
+        if not await self._move(
+            session, request, "closed", key, actor_type="staff", actor_staff_id=member.id
+        ):
+            await session.commit()
+            return Stale()
+        await notifications.enqueue(
+            session, request.user_id, "request_closed", {"request_id": request.id}, key, request.id
+        )
+        await session.commit()
+        log_event(logger, "case.closed", staff_id=member.id, request_id=request.id)
+        return Done(request.id)
+
+    async def stop(
+        self, session: AsyncSession, member: StaffMember, request_id: int, reason: str
+    ) -> Done | NotFound | Denied | Stale:
+        """The office stops after acceptance, with a fixed reason → cancelled_by_office."""
+        if reason not in STOP_REASONS:
+            await session.commit()
+            return Stale()
+        locked = await self._locked_for(session, member, request_id, "stop", ALLOWED_FROM["stop"])
+        if not isinstance(locked, ServiceRequest):
+            return locked
+        request = locked
+        key = f"stop:{request.id}:v{request.version}"
+        if not await self._move(
+            session,
+            request,
+            "cancelled_by_office",
+            key,
+            actor_type="staff",
+            actor_staff_id=member.id,
+            reason_code=reason,
+        ):
+            await session.commit()
+            return Stale()
+        await notifications.enqueue(
+            session, request.user_id, "office_stopped", {"request_id": request.id}, key, request.id
+        )
+        await session.commit()
+        log_event(logger, "case.stopped", staff_id=member.id, request_id=request.id, reason=reason)
+        return Done(request.id)
+
+
+def agreement_date_ok(signed_on: date, submitted_at: datetime, now: datetime) -> bool:
+    """Not in the future and not before the request was submitted (Tehran dates)."""
+    return tehran_today(submitted_at) <= signed_on <= tehran_today(now)
 
 
 # Quote expiry: used by the worker and when a customer answers an expired quote.

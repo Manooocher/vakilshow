@@ -88,7 +88,12 @@ async def list_owned(session: AsyncSession, user_id: int) -> Sequence[ServiceReq
 
 
 async def count_attachments(session: AsyncSession, request_id: int) -> int:
-    stmt = select(func.count()).where(Attachment.request_id == request_id)
+    """The customer's documents on the request: not result files, not unsent answer files."""
+    stmt = select(func.count()).where(
+        Attachment.request_id == request_id,
+        Attachment.uploaded_by == "customer",
+        Attachment.status == "accepted",
+    )
     return int((await session.scalar(stmt)) or 0)
 
 

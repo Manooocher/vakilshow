@@ -11,6 +11,14 @@ from app.models import LegalService, ServiceRequest
 from app.repositories import cases as cases_repo
 from app.repositories import requests as repo
 
+# The customer may cancel until an offer is accepted (docs/ux/flows.md, برش ۴, م۱۶).
+CANCELLABLE = (
+    "pending_review",
+    "needs_information",
+    "awaiting_customer_acceptance",
+    "quote_expired",
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,6 +29,9 @@ class RequestDetail:
     documents: int
     open_question: int | None = None
     open_quote: int | None = None
+    can_cancel: bool = False
+    has_result: bool = False
+    stop_reason: str | None = None
 
 
 async def list_for(session: AsyncSession, user_id: int) -> Sequence[ServiceRequest]:
@@ -48,5 +59,10 @@ async def detail(session: AsyncSession, user_id: int, request_id: int) -> Reques
         if offer is not None
         and offer.status == "sent"
         and request.status == "awaiting_customer_acceptance"
+        else None,
+        can_cancel=request.status in CANCELLABLE,
+        has_result=request.status in ("delivered", "closed"),
+        stop_reason=await cases_repo.last_reason(session, request.id)
+        if request.status == "cancelled_by_office"
         else None,
     )

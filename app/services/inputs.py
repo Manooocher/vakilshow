@@ -1,5 +1,6 @@
 """Text that a person types outside the request form: a staff question, the parts of a
-quote, a tracking code to search, a customer's answer, a phone number.
+quote, a tracking code to search, a customer's answer, a phone number, and from slice 4 the
+agreement date, payment reference, result note, and support messages.
 
 One input per person, kept in PostgreSQL so a restart loses nothing. Like the form, an
 input takes text only while it is focused: any other button or command clears the flag.
@@ -20,6 +21,12 @@ QUOTE = "quote"
 SEARCH = "search"
 ANSWER = "answer"
 PHONE = "phone"
+AGREEMENT = "agreement"
+PAYMENT = "payment"
+DELIVERY = "delivery"
+TICKET = "ticket"
+TICKET_REPLY = "ticket_reply"
+TICKET_ANSWER = "ticket_answer"
 
 type Data = dict[str, str]
 
