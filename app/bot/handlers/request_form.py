@@ -5,22 +5,21 @@ screens. Rules, ownership checks and transactions are in the service.
 """
 
 import asyncio
-import io
 import logging
 from typing import Any
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot import downloads, screens
 from app.bot import form_screens as fs
-from app.bot import screens
 from app.bot.callbacks import Form, FormAction, Nav, Screen, StartForm
 from app.logging import log_event
 from app.models import User
 from app.persian import fa_digits
-from app.services import heartbeat, uploads
+from app.services import heartbeat
 from app.services.intake import (
     Closed,
     Discarded,
@@ -38,8 +37,6 @@ from app.services.intake import (
 from app.texts import fa
 
 logger = logging.getLogger(__name__)
-
-DOWNLOAD_TIMEOUT = 60
 
 type Outcome = Shown | Stale | Gone | Intro | Rejected | ServiceClosed | Submitted | Closed
 
@@ -314,33 +311,17 @@ async def on_other_message(
         await _use_buttons(message, draft)
         return
 
-    if message.document is not None:
-        file_id, unique_id = message.document.file_id, message.document.file_unique_id
-        size, name = message.document.file_size, message.document.file_name
-        claimed = uploads.type_from_name(name)
-    elif message.photo:
-        largest = message.photo[-1]
-        file_id, unique_id, size, name = (
-            largest.file_id,
-            largest.file_unique_id,
-            largest.file_size,
-            None,
-        )
-        claimed = uploads.JPEG
-    else:
-        claimed = None
-    if claimed is None:
-        await _document_error(message, draft, "bad_type")
+    incoming = downloads.incoming_file(message)
+    if isinstance(incoming, str):
+        await _document_error(message, draft, incoming)
         return
-    if uploads.too_big(size):
-        await _document_error(message, draft, "too_big")
-        return
+    file_id, unique_id, name, claimed = incoming
     problem = await intake.can_accept_document(session, draft, unique_id)
     if problem is not None:
         await _document_error(message, draft, problem)
         return
 
-    data = await _download(bot, file_id, download_slots)
+    data = await downloads.download(bot, file_id, download_slots)
     if isinstance(data, str):
         await _document_error(message, draft, data)
         return
@@ -363,31 +344,6 @@ async def on_other_message(
         await message.answer(head + "\n\n" + text, reply_markup=markup)
     else:
         await message.answer(fa.NON_TEXT_MESSAGE, reply_markup=screens.home()[1])
-
-
-async def _download(bot: Bot, file_id: str, slots: asyncio.Semaphore) -> bytes | str:
-    """The file's bytes, kept in memory only, or an error reason."""
-    async with slots:
-        try:
-            file = await bot.get_file(file_id)
-            if uploads.too_big(file.file_size) or file.file_path is None:
-                return "too_big"
-            buffer = io.BytesIO()
-            await bot.download_file(file.file_path, buffer, timeout=DOWNLOAD_TIMEOUT)
-        except TelegramBadRequest as exc:
-            log_event(
-                logger, "attachment.download_failed", level=logging.WARNING, error="bad_request"
-            )
-            return "too_big" if "too big" in exc.message.lower() else "download_failed"
-        except (TelegramAPIError, TimeoutError, OSError) as exc:
-            log_event(
-                logger,
-                "attachment.download_failed",
-                level=logging.WARNING,
-                error=type(exc).__name__,
-            )
-            return "download_failed"
-    return buffer.getvalue()
 
 
 async def _document_error(message: Message, draft: DraftView, reason: str) -> None:

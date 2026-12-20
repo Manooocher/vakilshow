@@ -6,9 +6,10 @@ from aiogram.types import CallbackQuery, Chat, Message, TelegramObject
 from aiogram.types import User as TgUser
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.callbacks import FORM_PREFIXES
+from app.bot.callbacks import FORM_PREFIXES, INPUT_PREFIX
 from app.models import User
 from app.services import users
+from app.services.inputs import Inputs
 from app.services.intake import Intake
 
 
@@ -38,13 +39,16 @@ class PrivateChatSessionMiddleware(BaseMiddleware):
 class FormFocusMiddleware(BaseMiddleware):
     """Outer middleware on messages and button presses, run before filters.
 
-    A button that is not part of the form, or any command, closes the form: from then on
-    text and files are not taken as answers (docs/ux/flows.md, slice 2 rules). Handlers
-    receive left_form=True when a form was open, so they can say the draft was kept.
+    Typed text goes to the request form or to an input (question, quote, answer, search)
+    only while that one is focused. A button of the form closes any input; a button of an
+    input closes the form; any other button, and any command, closes both
+    (docs/ux/flows.md, slice 2 and 3 rules). Handlers receive left_form=True when a form
+    was open, so they can say the draft was kept.
     """
 
-    def __init__(self, intake: Intake) -> None:
+    def __init__(self, intake: Intake, inputs: Inputs) -> None:
         self._intake = intake
+        self._inputs = inputs
 
     async def __call__(
         self,
@@ -52,11 +56,19 @@ class FormFocusMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
-        leaves = (
-            isinstance(event, CallbackQuery) and not (event.data or "").startswith(FORM_PREFIXES)
-        ) or (isinstance(event, Message) and (event.text or "").startswith("/"))
         session: AsyncSession | None = data.get("session")
         db_user: User | None = data.get("db_user")
-        if leaves and session is not None and db_user is not None:
+        if session is None or db_user is None:
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            button = event.data or ""
+            leave_form = not button.startswith(FORM_PREFIXES)
+            leave_input = not button.startswith(INPUT_PREFIX)
+        else:
+            command = isinstance(event, Message) and (event.text or "").startswith("/")
+            leave_form = leave_input = command
+        if leave_input:
+            await self._inputs.unfocus(session, db_user.id)
+        if leave_form:
             data["left_form"] = await self._intake.unfocus(session, db_user.id)
         return await handler(event, data)

@@ -6,12 +6,13 @@ import sys
 
 from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
 
+from app.bot import worker
 from app.bot.dispatcher import ALLOWED_UPDATES, BOT_COMMANDS, build_bot, build_dispatcher
 from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging, log_event
-from app.services import heartbeat
-from app.services.intake import Intake
+from app.services import heartbeat, staff
+from app.services.container import build_services
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 
@@ -38,20 +39,25 @@ async def run(settings: Settings) -> int:
         settings.bot_token.get_secret_value(),
         proxy=proxy.get_secret_value() if proxy else None,
     )
-    intake = Intake(settings.cipher(), FileStorage(settings.uploads_dir))
+    cipher = settings.cipher()
+    services = build_services(cipher, FileStorage(settings.uploads_dir))
     dp = build_dispatcher(
-        sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources(), intake
+        sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources(), services
     )
     stop = asyncio.Event()
     beat_task: asyncio.Task[None] | None = None
+    work_task: asyncio.Task[None] | None = None
     try:
         await heartbeat.on_startup(sessionmaker, heartbeat.now_utc())
+        async with sessionmaker() as session:
+            await staff.sync_owner(session, settings.owner_telegram_id)
         try:
             await bot.set_my_commands(BOT_COMMANDS)
         except TelegramNetworkError:
             # Polling retries on its own; crashing here would hide an outage in a restart loop.
             log_event(logger, "telegram.unreachable_at_start", level=logging.WARNING)
         beat_task = asyncio.create_task(heartbeat.run(sessionmaker, bot, stop))
+        work_task = asyncio.create_task(worker.run(bot, sessionmaker, cipher, stop))
         # Pending updates are processed, not dropped: they are messages people sent while
         # the bot was down.
         await dp.start_polling(bot, allowed_updates=ALLOWED_UPDATES, drop_pending_updates=False)
@@ -59,6 +65,8 @@ async def run(settings: Settings) -> int:
         stop.set()
         if beat_task is not None:
             await beat_task
+        if work_task is not None:
+            await work_task
         await bot.session.close()
         await engine.dispose()
     return 0

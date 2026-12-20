@@ -42,7 +42,21 @@ STEP_TEXTS = {
     Step.CONTRACT: fa.STEP_CONTRACT,
     Step.DEADLINE: fa.STEP_DEADLINE,
 }
-STATUS_LABELS = {"pending_review": fa.STATUS_PENDING_REVIEW}
+STATUS_LABELS = {
+    "pending_review": fa.STATUS_PENDING_REVIEW,
+    "needs_information": fa.STATUS_NEEDS_INFORMATION,
+    "awaiting_customer_acceptance": fa.STATUS_AWAITING_CUSTOMER_ACCEPTANCE,
+    "awaiting_agreement": fa.STATUS_AWAITING_AGREEMENT,
+    "awaiting_payment": fa.STATUS_AWAITING_PAYMENT,
+    "in_progress": fa.STATUS_IN_PROGRESS,
+    "delivered": fa.STATUS_DELIVERED,
+    "closed": fa.STATUS_CLOSED,
+    "rejected": fa.STATUS_REJECTED,
+    "cancelled": fa.STATUS_CANCELLED,
+    "quote_rejected": fa.STATUS_QUOTE_REJECTED,
+    "quote_expired": fa.STATUS_QUOTE_EXPIRED,
+    "cancelled_by_office": fa.STATUS_CANCELLED_BY_OFFICE,
+}
 
 
 def contact() -> str:
@@ -237,4 +251,4 @@ def request_detail(detail: RequestDetail) -> Rendered:
         submitted=jalali_datetime(detail.request.submitted_at),
         docs=fa_digits(detail.documents),
     )
-    return text, kb.request_detail()
+    return text, kb.request_detail(detail.open_question, detail.open_quote)

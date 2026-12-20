@@ -8,6 +8,9 @@ from app.bot.callbacks import (
     FormAction,
     GetFile,
     Nav,
+    OfferAct,
+    OfferButton,
+    OpenAnswer,
     OpenFile,
     Screen,
     StartForm,
@@ -195,9 +198,20 @@ def my_requests(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def request_detail() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [_nav(fa.BTN_BACK, Screen.MY_REQUESTS), _nav(fa.BTN_MAIN_MENU, Screen.HOME)]
-        ]
-    )
+def request_detail(
+    open_question: int | None = None, open_quote: int | None = None
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if open_question is not None:
+        rows.append([_button(fa.BTN_ANSWER, OpenAnswer(info_id=open_question).pack())])
+    if open_quote is not None:
+        rows.append(
+            [
+                _button(
+                    fa.BTN_VIEW_QUOTE,
+                    OfferButton(quote_id=open_quote, act=OfferAct.VIEW).pack(),
+                )
+            ]
+        )
+    rows.append([_nav(fa.BTN_BACK, Screen.MY_REQUESTS), _nav(fa.BTN_MAIN_MENU, Screen.HOME)])
+    return InlineKeyboardMarkup(inline_keyboard=rows)

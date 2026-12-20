@@ -74,3 +74,77 @@ FORM_PREFIXES = (f"{Form.__prefix__}:", f"{StartForm.__prefix__}:")
 
 class ViewRequest(CallbackData, prefix="q"):
     request_id: DbId
+
+
+# Slice 3 (docs/ux/flows.md, برش ۳)
+class StaffAct(StrEnum):
+    HOME = "h"
+    QUEUE = "q"  # val: queue category
+    CASE = "c"  # val: n = new protected message, e = edit this one
+    DOC = "d"  # id: attachment
+    ASK = "i"
+    QUOTE = "p"
+    REJECT = "x"
+    REJECT_REASON = "xr"  # val: reason code
+    REJECT_YES = "xy"  # val: reason code
+    SEARCH = "k"
+    TEAM = "t"
+    INVITE = "ti"  # val: a, o or e
+    MEMBER = "tm"
+    DEACTIVATE = "tx"
+    DEACTIVATE_YES = "txy"
+    LAWYERS = "l"
+    PROVIDER = "lp"
+    VERIFY = "lv"  # id: licence
+    VERIFY_YES = "lvy"
+    REVOKE = "lr"
+    REVOKE_YES = "lry"
+    INVITE_LAWYER = "li"  # id: provider
+    SERVICE = "ls"
+    ACTIVATE = "la"
+    DEACTIVATE_SERVICE = "ld"
+
+
+class Staff(CallbackData, prefix="s"):
+    """A staff panel button. The service checks role and scope again on every press."""
+
+    act: StaffAct
+    id: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0
+    val: Annotated[str, Field(pattern=r"^[a-z_]{0,16}$")] = ""
+
+
+class InputAct(StrEnum):
+    CANCEL = "cx"
+    SEND = "sd"
+    REWRITE = "rw"
+    BACK = "bk"
+    DAYS = "dy"  # val: number of days
+
+
+class InputButton(CallbackData, prefix="in"):
+    """A button of a typed input (question, quote, answer). input_id changes whenever a new
+    input starts, so a button of an earlier one finds nothing."""
+
+    input_id: DbId
+    act: InputAct
+    val: Annotated[str, Field(pattern=r"^[a-z0-9]{0,8}$")] = ""
+
+
+INPUT_PREFIX = f"{InputButton.__prefix__}:"
+
+
+class OpenAnswer(CallbackData, prefix="a"):
+    info_id: DbId
+
+
+class OfferAct(StrEnum):
+    VIEW = "v"
+    ACCEPT = "a"
+    ACCEPT_YES = "ay"
+    DECLINE = "r"
+    DECLINE_YES = "ry"
+
+
+class OfferButton(CallbackData, prefix="o"):
+    quote_id: DbId
+    act: OfferAct

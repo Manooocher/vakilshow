@@ -3,11 +3,12 @@ from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot import case_screens as cs
 from app.bot import form_screens as fs
 from app.bot import keyboards as kb
 from app.bot import screens
 from app.models import User
-from app.services import users
+from app.services import heartbeat, staff, users
 from app.texts import fa
 
 
@@ -18,8 +19,27 @@ async def on_start(
     db_user: User,
     referral_sources: frozenset[str],
 ) -> None:
-    await users.record_start(session, db_user, command.args, referral_sources)
+    args = command.args
+    if args and args.startswith(staff.INVITE_PREFIX):
+        # A staff invite is not a referral source (docs/ux/flows.md, ک۲۸).
+        await users.record_start(session, db_user, None, referral_sources)
+        await _accept_invite(message, session, db_user, args.removeprefix(staff.INVITE_PREFIX))
+        return
+    await users.record_start(session, db_user, args, referral_sources)
     await message.answer(fa.WELCOME, reply_markup=kb.main_menu())
+
+
+async def _accept_invite(
+    message: Message, session: AsyncSession, db_user: User, token: str
+) -> None:
+    outcome = await staff.accept_invite(session, db_user.id, token, heartbeat.now_utc())
+    if isinstance(outcome, staff.Joined):
+        text = fa.INVITE_ACCEPTED.format(role=cs.ROLE_LABELS[outcome.member.role])
+    elif isinstance(outcome, staff.AlreadyStaff):
+        text = fa.INVITE_ALREADY_STAFF
+    else:
+        text = fa.INVITE_INVALID
+    await message.answer(text, reply_markup=kb.main_menu())
 
 
 async def on_menu(message: Message, left_form: bool = False) -> None:
