@@ -1,0 +1,66 @@
+"""Run the bot with long polling."""
+
+import asyncio
+import logging
+import sys
+
+from app.bot.dispatcher import ALLOWED_UPDATES, BOT_COMMANDS, build_bot, build_dispatcher
+from app.config import Settings
+from app.db import create_engine, create_sessionmaker
+from app.logging import configure_logging, log_event
+from app.services import heartbeat
+from app.startup_checks import production_problems
+from app.storage import FileStorage
+
+logger = logging.getLogger("app")
+
+
+async def run(settings: Settings) -> int:
+    engine = create_engine(settings)
+    sessionmaker = create_sessionmaker(engine)
+    async with sessionmaker() as session:
+        problems = await production_problems(settings, session)
+    if problems and settings.is_production:
+        for problem in problems:
+            logger.error("refusing to start in production: %s", problem)
+        await engine.dispose()
+        return 1
+    if problems:
+        log_event(
+            logger, "startup.not_ready_for_production", level=logging.WARNING, count=len(problems)
+        )
+
+    bot = build_bot(settings.bot_token.get_secret_value())
+    dp = build_dispatcher(sessionmaker, FileStorage(settings.files_dir))
+    stop = asyncio.Event()
+    beat_task: asyncio.Task[None] | None = None
+    try:
+        await heartbeat.on_startup(sessionmaker, heartbeat.now_utc())
+        await bot.set_my_commands(BOT_COMMANDS)
+        beat_task = asyncio.create_task(heartbeat.run(sessionmaker, bot, stop))
+        # Pending updates are processed, not dropped: they are messages people sent while
+        # the bot was down.
+        await dp.start_polling(bot, allowed_updates=ALLOWED_UPDATES, drop_pending_updates=False)
+    finally:
+        stop.set()
+        if beat_task is not None:
+            await beat_task
+        await bot.session.close()
+        await engine.dispose()
+    return 0
+
+
+def main() -> int:
+    settings = Settings()
+    configure_logging(
+        settings.log_level,
+        secrets=[
+            settings.bot_token.get_secret_value(),
+            settings.postgres_password.get_secret_value(),
+        ],
+    )
+    return asyncio.run(run(settings))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
