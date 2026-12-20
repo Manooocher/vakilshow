@@ -10,7 +10,7 @@ import asyncio
 import sys
 from pathlib import Path
 
-from app.config import Settings, load
+from app.config import CoreSettings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
 from app.repositories import catalog as catalog_repo
@@ -26,7 +26,7 @@ SAMPLES = [
 ]
 
 
-async def seed_samples(settings: Settings) -> int:
+async def seed_samples(settings: CoreSettings) -> int:
     engine = create_engine(settings)
     storage = FileStorage(settings.files_dir)
     try:
@@ -53,7 +53,7 @@ async def seed_samples(settings: Settings) -> int:
     return 0
 
 
-async def add_file(settings: Settings, args: argparse.Namespace) -> int:
+async def add_file(settings: CoreSettings, args: argparse.Namespace) -> int:
     path = Path(args.path)
     engine = create_engine(settings)
     try:
@@ -78,7 +78,7 @@ async def add_file(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
-async def check_config(settings: Settings) -> int:
+async def check_config(settings: CoreSettings) -> int:
     engine = create_engine(settings)
     try:
         async with create_sessionmaker(engine)() as session:
@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("path")
     args = parser.parse_args(argv)
 
-    settings = load(Settings)
+    settings = load(CoreSettings)
     configure_logging(
         settings.log_level,
         secrets=settings.secrets(),

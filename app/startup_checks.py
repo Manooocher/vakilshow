@@ -2,7 +2,7 @@
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import DEV_DB_PASSWORD, Settings
+from app.config import DEV_DB_PASSWORD, CoreSettings
 from app.repositories import catalog
 from app.texts import fa
 
@@ -17,7 +17,7 @@ def texts_with_marker() -> list[str]:
     )
 
 
-async def production_problems(settings: Settings, session: AsyncSession) -> list[str]:
+async def production_problems(settings: CoreSettings, session: AsyncSession) -> list[str]:
     problems = [f"text {name} still contains {MARKER}" for name in texts_with_marker()]
     samples = await catalog.count_active_samples(session)
     if samples:

@@ -12,8 +12,8 @@ _TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
 DEV_DB_PASSWORD = "dev-only-password"  # noqa: S105  # local Docker network only; refused in production
 
 
-class DatabaseSettings(BaseSettings):
-    """The subset migrations and the health check need: no bot token."""
+class CoreSettings(BaseSettings):
+    """What migrations, the health check and operator commands need: no bot token."""
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -23,6 +23,11 @@ class DatabaseSettings(BaseSettings):
     database_name: str = "app"
     database_user: str = "app"
     postgres_password: SecretStr = SecretStr(DEV_DB_PASSWORD)
+    files_dir: Path = Path("/data/files")
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    def secrets(self) -> list[str]:
+        return [self.postgres_password.get_secret_value()]
 
     def database_url(self) -> URL:
         return URL.create(
@@ -35,11 +40,9 @@ class DatabaseSettings(BaseSettings):
         )
 
 
-class Settings(DatabaseSettings):
+class Settings(CoreSettings):
     bot_token: SecretStr
     owner_telegram_id: int
-    files_dir: Path = Path("/data/files")
-    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Optional: http://host:port or socks5://host:port when Telegram is reachable only
     # through a proxy. Treated as a secret because it may contain a password.
     telegram_proxy_url: SecretStr | None = None
@@ -52,15 +55,15 @@ class Settings(DatabaseSettings):
         return value
 
     def secrets(self) -> list[str]:
-        values = [self.bot_token, self.postgres_password, self.telegram_proxy_url]
-        return [v.get_secret_value() for v in values if v is not None]
+        extra = [self.bot_token, self.telegram_proxy_url]
+        return super().secrets() + [v.get_secret_value() for v in extra if v is not None]
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
 
 
-def load[T: DatabaseSettings](cls: type[T]) -> T:
+def load[T: CoreSettings](cls: type[T]) -> T:
     """Load settings; on error name the variables only, never their values."""
     try:
         return cls()

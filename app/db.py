@@ -5,10 +5,10 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from app.config import DatabaseSettings
+from app.config import CoreSettings
 
 
-def create_engine(settings: DatabaseSettings) -> AsyncEngine:
+def create_engine(settings: CoreSettings) -> AsyncEngine:
     return create_async_engine(
         settings.database_url(), pool_size=5, max_overflow=5, pool_pre_ping=True
     )
