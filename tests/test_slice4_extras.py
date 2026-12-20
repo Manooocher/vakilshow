@@ -1,0 +1,310 @@
+"""Slice 4: OWNER notices (licence expiry, outage), backlog fixes F2, F14, F16, button sizes,
+and the AC-03 re-check over the new screens."""
+
+from datetime import timedelta
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.bot.callbacks import (
+    CancelAct,
+    CancelRequest,
+    GetResult,
+    InputAct,
+    InputButton,
+    Nav,
+    OfferAct,
+    OfferButton,
+    OpenAnswer,
+    Screen,
+    Staff,
+    StaffAct,
+    TicketAct,
+    TicketButton,
+    ViewRequest,
+)
+from app.crypto import Cipher
+from app.models import (
+    Attachment,
+    ContactDetail,
+    InformationRequest,
+    PendingInput,
+    ProviderLicence,
+    Quote,
+    SupportTicket,
+)
+from app.persian import fa_digits, jalali_date, jalali_datetime, tehran_today
+from app.repositories import heartbeat as hb_repo
+from app.services import heartbeat, inputs, lawyers, reminders
+from app.services.container import AppServices
+from app.texts import fa
+from tests.case_helpers import (
+    CUSTOMER,
+    case_button,
+    labels,
+    last_inline,
+    last_sent,
+    notices,
+    owner,
+    refreshed,
+    rows,
+    run_worker,
+    s,
+    staff,
+    submitted,
+    tap,
+)
+from tests.conftest import LAWYER_TG, OWNER_TG, PDF_BYTES, MakeService
+from tests.form_helpers import buttons
+from tests.harness import FakeTelegram
+from tests.test_fulfilment import accepted, record_agreement
+from tests.test_quotes import quote
+from tests.test_support import OPERATOR_TG, open_ticket
+
+
+# OWNER notices
+async def test_licence_reminders_at_30_and_7_days_once_each(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    await make_service(valid_days=25)
+    now = heartbeat.now_utc()
+    for _ in range(2):
+        await reminders.licence_reminders(session, now)
+    [first] = await notices(session, "licence_expiring")
+    assert first.idempotency_key.endswith(":30:" + str(first.recipient_user_id))
+    await run_worker(tg, sessionmaker, cipher)
+    [licence] = await rows(session, ProviderLicence)
+    left = (licence.valid_until - tehran_today(now)).days
+    notice = last_sent(tg, OWNER_TG)
+    assert notice.text == fa.LICENCE_EXPIRING_OWNER.format(
+        name="وکیل آزمایشی", date=jalali_date(licence.valid_until), days=fa_digits(left)
+    )
+    assert labels(notice.reply_markup) == [fa.BTN_STAFF_LAWYERS]
+    for _ in range(2):
+        await reminders.licence_reminders(session, now + timedelta(days=20))
+    assert len(await notices(session, "licence_expiring")) == 2
+
+
+async def test_no_reminder_after_a_renewal_is_verified(
+    make_service: MakeService, session: AsyncSession, services: AppServices
+) -> None:
+    await make_service(valid_days=25)
+    [old] = await rows(session, ProviderLicence)
+    new = await lawyers.add_licence(
+        session,
+        provider_id=old.provider_id,
+        licence_number="L-2",
+        issuing_body="کانون",
+        valid_until=old.valid_until + timedelta(days=365),
+    )
+    assert new.status == "pending"
+    the_owner = await owner(session)
+    assert await lawyers.verify_licence(session, the_owner, new.id, heartbeat.now_utc()) == "ok"
+    assert await reminders.licence_reminders(session, heartbeat.now_utc()) == 0
+    assert await notices(session, "licence_expiring") == []
+
+
+async def test_owner_told_after_an_outage(
+    tg: FakeTelegram,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    await owner(session)
+    now = heartbeat.now_utc()
+    for gap, lost in (
+        (timedelta(minutes=5), None),
+        (timedelta(hours=2), False),
+        (timedelta(hours=21), True),
+    ):
+        await hb_repo.start(session, "bot", now - gap)
+        await hb_repo.beat(session, "bot", now - gap, telegram_ok=True)
+        await session.commit()
+        tg.clear()
+        await heartbeat.on_startup(sessionmaker, now)
+        await run_worker(tg, sessionmaker, cipher)
+        sent = [m for m in tg.texts() if m.startswith("ربات مدتی خاموش بود")]
+        if lost is None:
+            assert sent == []
+            continue
+        expected = fa.BOT_WAS_DOWN_OWNER.format(
+            since=jalali_datetime(now - gap), until=jalali_datetime(now)
+        )
+        if lost:
+            expected += "\n\n" + fa.BOT_UPDATES_MAYBE_LOST
+        assert sent == [expected]
+
+
+# F2: an answer file is not shown to staff before the answer is sent
+async def test_answer_files_stay_hidden_until_the_answer_is_sent(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    await make_service()
+    request = await submitted(tg, session)
+    await tg.press(LAWYER_TG, s(StaffAct.ASK, request.id))
+    await tg.send_text(LAWYER_TG, "لطفاً صفحهٔ امضای قرارداد را بفرستید.")
+    await tap(tg, LAWYER_TG, fa.BTN_SEND_QUESTION)
+    [info] = await rows(session, InformationRequest)
+    await tg.press(CUSTOMER, OpenAnswer(info_id=info.id).pack())
+    await tg.send_document(CUSTOMER, PDF_BYTES, "page.pdf", unique_id="ans1")
+    send_answer = buttons(last_inline(tg).reply_markup)[fa.BTN_SEND_ANSWER]
+    pending = [a for a in await rows(session, Attachment) if a.information_request_id]
+    assert [a.status for a in pending] == ["pending"]
+    await tg.press(LAWYER_TG, case_button(request.id))
+    assert fa.BTN_CASE_DOC.format(n="۲") not in labels(tg.last_screen().reply_markup)
+    await tg.press(CUSTOMER, send_answer)
+    sent = [a for a in await rows(session, Attachment) if a.information_request_id]
+    assert [a.status for a in sent] == ["accepted"]
+    await tg.press(LAWYER_TG, case_button(request.id))
+    assert fa.BTN_CASE_DOC.format(n="۲") in labels(tg.last_screen().reply_markup)
+
+
+# F16: accepting another offer keeps a half-written answer
+async def test_accepting_an_offer_keeps_a_half_written_answer(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    await make_service()
+    asked = await submitted(tg, session)
+    offered = await submitted(tg, session)
+    await tg.press(LAWYER_TG, s(StaffAct.ASK, asked.id))
+    await tg.send_text(LAWYER_TG, "لطفاً صفحهٔ امضای قرارداد را بفرستید.")
+    await tap(tg, LAWYER_TG, fa.BTN_SEND_QUESTION)
+    await quote(tg, offered.id)
+    [info] = await rows(session, InformationRequest)
+    [offer] = await rows(session, Quote)
+    draft = "صفحهٔ امضا را فردا از دفتر املاک می‌گیرم و می‌فرستم."
+    await tg.press(CUSTOMER, OpenAnswer(info_id=info.id).pack())
+    await tg.send_text(CUSTOMER, draft)
+    await tg.press(CUSTOMER, OfferButton(quote_id=offer.id, act=OfferAct.ACCEPT_YES).pack())
+    current = await session.scalar(select(PendingInput).where(PendingInput.kind == "phone"))
+    assert current is not None, "the phone question replaced the answer input"
+    await tg.send_text(CUSTOMER, fa.BTN_NO_PHONE)
+    await tg.press(CUSTOMER, OpenAnswer(info_id=info.id).pack())
+    assert draft in (tg.last_screen().text or "")
+    # and staff do not see the unsent draft
+    await tg.press(LAWYER_TG, case_button(asked.id))
+    assert draft not in (tg.last_screen().text or "")
+
+
+# F14: phone replies say what happened
+async def test_phone_replies_without_a_question_or_for_a_known_number(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+    services: AppServices,
+) -> None:
+    await make_service()
+    await tg.send_contact(CUSTOMER, "+989120000000", CUSTOMER)
+    await tg.send_text(CUSTOMER, fa.BTN_NO_PHONE)
+    assert [t for t in tg.texts() if t.startswith("اکنون پرسشی")] == [fa.PHONE_NOT_ASKED] * 2
+    request = await accepted(tg, session, sessionmaker, cipher)  # declines the phone
+    await services.inputs.start(session, request.user_id, inputs.PHONE, request.id)
+    await session.commit()
+    tg.clear()
+    await tg.send_contact(CUSTOMER, "+989120000000", CUSTOMER)
+    assert tg.texts()[0] == fa.PHONE_SAVED
+    [contact] = await rows(session, ContactDetail)
+    assert contact.consent_record_id is not None
+    # The question comes back (an old message, a second device): the number is kept once.
+    await services.inputs.start(session, request.user_id, inputs.PHONE, request.id)
+    await session.commit()
+    tg.clear()
+    await tg.send_contact(CUSTOMER, "+989120000001", CUSTOMER)
+    assert tg.texts()[0] == fa.PHONE_ALREADY_SAVED
+    assert len(await rows(session, ContactDetail)) == 1
+
+
+# Buttons
+def test_slice4_callback_data_fits_at_its_largest() -> None:
+    largest = 2**63 - 1
+    packed = [Staff(act=act, id=largest, val="z" * 20).pack() for act in StaffAct]
+    packed += [InputButton(input_id=largest, act=act, val="9" * 20).pack() for act in InputAct]
+    packed += [CancelRequest(request_id=largest, act=act).pack() for act in CancelAct]
+    packed += [TicketButton(ticket_id=largest, act=act).pack() for act in TicketAct]
+    packed.append(GetResult(request_id=largest).pack())
+    for data in packed:
+        assert len(data.encode()) <= 64, data
+
+
+# AC-03 re-check
+async def test_every_slice4_screen_has_a_way_out_and_menu_closes_inputs(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    exits = {
+        fa.BTN_STAFF_HOME,
+        fa.BTN_MAIN_MENU,
+        fa.BTN_BACK,
+        fa.BTN_CANCEL,
+        fa.BTN_CASE_BACK,
+        fa.BTN_TICKET_BACK,
+        fa.BTN_MY_REQUESTS,
+        fa.BTN_SUPPORT,
+    }
+    await make_service()
+    await staff(session, OPERATOR_TG, "OPERATOR")
+    agreed = await accepted(tg, session, sessionmaker, cipher)
+    paying = await accepted(tg, session, sessionmaker, cipher)
+    await record_agreement(tg, paying.id, payment_first=True)
+    working = await accepted(tg, session, sessionmaker, cipher)
+    await record_agreement(tg, working.id, payment_first=False)
+    fresh = await submitted(tg, session)
+    await open_ticket(tg)
+    [ticket] = await rows(session, SupportTicket)
+
+    async def check(user: int, data: str) -> None:
+        await tg.press(user, data)
+        shown = set(labels(last_inline(tg).reply_markup))
+        assert shown & exits, (data, shown)
+        await tg.send_text(user, "/menu")
+        assert tg.last_screen().text == fa.MAIN_MENU, data
+        focused = select(PendingInput.id).where(PendingInput.is_focused)
+        assert await session.scalar(focused) is None, data
+
+    for data in (
+        s(StaffAct.AGREEMENT, agreed.id),
+        s(StaffAct.PAYMENT, paying.id),
+        s(StaffAct.DELIVER, working.id),
+        s(StaffAct.STOP, working.id),
+        s(StaffAct.STOP_REASON, working.id, "office_unable"),
+        s(StaffAct.SUPPORT),
+        s(StaffAct.SUPPORT, val="open"),
+        s(StaffAct.TICKET, ticket.id),
+        s(StaffAct.TICKET_REPLY, ticket.id),
+        s(StaffAct.TICKET_CLOSE, ticket.id),
+    ):
+        await check(LAWYER_TG if "s:u" not in data else OPERATOR_TG, data)
+    for data in (
+        Nav(screen=Screen.SUPPORT).pack(),
+        Nav(screen=Screen.NEW_TICKET).pack(),
+        TicketButton(ticket_id=ticket.id, act=TicketAct.VIEW).pack(),
+        TicketButton(ticket_id=ticket.id, act=TicketAct.REPLY).pack(),
+        TicketButton(ticket_id=ticket.id, act=TicketAct.CLOSE).pack(),
+        CancelRequest(request_id=fresh.id, act=CancelAct.CONFIRM).pack(),
+        ViewRequest(request_id=fresh.id).pack(),
+    ):
+        await check(CUSTOMER, data)
+    # The message step of a new ticket, which takes text.
+    await tg.press(CUSTOMER, Nav(screen=Screen.NEW_TICKET).pack())
+    await tap(tg, CUSTOMER, fa.CATEGORY_OTHER)
+    assert fa.BTN_CANCEL in labels(last_inline(tg).reply_markup)
+    await tg.send_text(CUSTOMER, "/menu")
+    assert tg.last_screen().text == fa.MAIN_MENU
+    assert (await refreshed(session, fresh)).status == "pending_review"

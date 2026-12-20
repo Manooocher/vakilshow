@@ -1,7 +1,7 @@
 """Support tickets (docs/ux/flows.md, برش ۴, ش۱-ش۱۴ and ت۱-ت۱۲): one person sees only
 their own tickets; staff see them by role; every message is encrypted; limits hold."""
 
-from aiogram.methods import SendDocument
+from aiogram.methods import SendDocument, SendMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import (
@@ -198,6 +198,7 @@ async def test_staff_answer_reaches_the_customer_and_customer_replies(
     await tap(tg, OPERATOR_TG, fa.SUPPORT_QUEUE_OPEN.format(n="۱"))
     await tg.press(OPERATOR_TG, ticket_screen(ticket.id))
     view = tg.last_screen()
+    assert isinstance(view, SendMessage), "a protected view is a new message"
     assert view.protect_content is True
     assert MESSAGE in (view.text or "")
     assert labels(view.reply_markup)[:1] == [fa.BTN_TICKET_FILE.format(n="۱")]
