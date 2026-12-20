@@ -14,15 +14,12 @@ from app.persian import file_size
 from app.services import catalog
 from app.texts import fa
 
-type Rendered = tuple[str, InlineKeyboardMarkup]
+# A screen: text and buttons. None removes the buttons of an edited message.
+type Rendered = tuple[str, InlineKeyboardMarkup | None]
 
 
 def home() -> Rendered:
     return fa.MAIN_MENU, kb.main_menu()
-
-
-def request_closed() -> Rendered:
-    return fa.REQUEST_CLOSED.format(contact=fa.OFFICE_CONTACT), kb.back_to(Screen.HOME)
 
 
 def privacy() -> Rendered:

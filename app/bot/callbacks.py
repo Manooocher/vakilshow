@@ -14,6 +14,7 @@ class Screen(StrEnum):
     HOME = "home"
     FILES = "files"
     REQUEST = "req"
+    MY_REQUESTS = "mine"
     PRIVACY = "priv"
 
 
@@ -22,7 +23,8 @@ class Nav(CallbackData, prefix="m"):
 
 
 # Database ids are positive bigints; anything outside is a forged or broken button.
-type FileId = Annotated[int, Field(ge=1, le=2**63 - 1)]
+type DbId = Annotated[int, Field(ge=1, le=2**63 - 1)]
+type FileId = DbId
 
 
 class OpenFile(CallbackData, prefix="f"):
@@ -34,3 +36,41 @@ class GetFile(CallbackData, prefix="g"):
 
     file_id: FileId
     nonce: str
+
+
+class StartForm(CallbackData, prefix="rs"):
+    service_id: DbId
+
+
+class FormAction(StrEnum):
+    CHOOSE = "ch"
+    NEXT = "nx"
+    BACK = "bk"
+    SHOW = "sh"
+    RESUME = "go"
+    MENU = "mn"
+    CANCEL = "cx"
+    CANCEL_YES = "cy"
+    CANCEL_NO = "cn"
+    RESTART = "rs"
+    RESTART_YES = "ry"
+    REMOVE = "rm"
+    SUBMIT = "sb"
+
+
+class Form(CallbackData, prefix="r"):
+    """A button inside the form. draft_id and step let the service refuse a button that
+    belongs to another draft or another step; value is a choice code or a document id."""
+
+    draft_id: DbId
+    step: Annotated[int, Field(ge=1, le=6)]
+    action: FormAction
+    value: Annotated[str, Field(pattern=r"^[a-z0-9]{0,20}$")] = ""
+
+
+# Prefixes of the buttons that belong to the form; any other button closes it.
+FORM_PREFIXES = (f"{Form.__prefix__}:", f"{StartForm.__prefix__}:")
+
+
+class ViewRequest(CallbackData, prefix="q"):
+    request_id: DbId

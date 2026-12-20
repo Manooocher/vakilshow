@@ -11,6 +11,7 @@ from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging, log_event
 from app.services import heartbeat
+from app.services.intake import Intake
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 
@@ -37,7 +38,10 @@ async def run(settings: Settings) -> int:
         settings.bot_token.get_secret_value(),
         proxy=proxy.get_secret_value() if proxy else None,
     )
-    dp = build_dispatcher(sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources())
+    intake = Intake(settings.cipher(), FileStorage(settings.uploads_dir))
+    dp = build_dispatcher(
+        sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources(), intake
+    )
     stop = asyncio.Event()
     beat_task: asyncio.Task[None] | None = None
     try:

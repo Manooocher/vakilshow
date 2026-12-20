@@ -14,6 +14,7 @@ from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
     AnswerCallbackQuery,
     EditMessageText,
+    GetFile,
     GetMe,
     SendDocument,
     SendMessage,
@@ -27,6 +28,7 @@ from aiogram.types import (
     ChatMemberMember,
     ChatMemberUpdated,
     Document,
+    File,
     InaccessibleMessage,
     Message,
     PhotoSize,
@@ -51,6 +53,11 @@ class RecordingSession(BaseSession):
         self.requests: list[TelegramMethod[Any]] = []
         self.failures: dict[type[TelegramMethod[Any]], Exception] = {}
         self._ids = itertools.count(5000)
+        # Files people "uploaded": file_id -> bytes served by getFile and the download URL.
+        self.uploads: dict[str, bytes] = {}
+        # file_id -> size getFile reports, when a test wants it to differ from the bytes.
+        self.reported_sizes: dict[str, int] = {}
+        self.downloads: list[str] = []
 
     async def close(self) -> None:
         return None
@@ -75,8 +82,13 @@ class RecordingSession(BaseSession):
         chunk_size: int = 65536,
         raise_for_status: bool = True,
     ) -> AsyncGenerator[bytes]:
-        raise AssertionError("tests must not download files")
-        yield b""  # pragma: no cover
+        file_id = url.rsplit("/", 1)[-1]
+        if file_id not in self.uploads:
+            raise AssertionError("tests must not download files they did not upload")
+        self.downloads.append(file_id)
+        data = self.uploads[file_id]
+        for start in range(0, len(data), chunk_size):
+            yield data[start : start + chunk_size]
 
     def _message(self, chat_id: int | str, **fields: Any) -> Message:
         return Message(
@@ -104,6 +116,14 @@ class RecordingSession(BaseSession):
                 return True
             case GetMe():
                 return bot_user()
+            case GetFile():
+                data = self.uploads[method.file_id]
+                return File(
+                    file_id=method.file_id,
+                    file_unique_id=f"u-{method.file_id}",
+                    file_size=self.reported_sizes.get(method.file_id, len(data)),
+                    file_path=f"documents/{method.file_id}",
+                )
         raise AssertionError(f"unexpected Bot API call in test: {type(method).__name__}")
 
 
@@ -142,9 +162,51 @@ class FakeTelegram:
     async def send_text(self, user_id: int, text: str, chat_type: str = "private") -> None:
         await self.feed(message=self.user_message(user_id, chat_type, text=text))
 
-    async def send_photo(self, user_id: int) -> None:
-        photo = [PhotoSize(file_id="p", file_unique_id="pu", width=10, height=10)]
-        await self.feed(message=self.user_message(user_id, photo=photo))
+    async def send_photo(
+        self,
+        user_id: int,
+        data: bytes | None = None,
+        unique_id: str = "pu",
+        caption: str | None = None,
+    ) -> None:
+        """A photo. With data, the bot can download it (as a JPEG, as Telegram sends photos)."""
+        file_id = f"photo-{unique_id}"
+        if data is not None:
+            self.session.uploads[file_id] = data
+        photo = [
+            PhotoSize(
+                file_id=f"{file_id}-small", file_unique_id=f"{unique_id}-s", width=10, height=10
+            ),
+            PhotoSize(
+                file_id=file_id,
+                file_unique_id=unique_id,
+                width=1000,
+                height=1000,
+                file_size=None if data is None else len(data),
+            ),
+        ]
+        await self.feed(message=self.user_message(user_id, photo=photo, caption=caption))
+
+    async def send_document(
+        self,
+        user_id: int,
+        data: bytes,
+        name: str | None = "contract.pdf",
+        unique_id: str = "doc1",
+        *,
+        declared_size: int | None = None,
+        caption: str | None = None,
+    ) -> None:
+        """A file sent as a document. declared_size is what the message claims."""
+        file_id = f"file-{unique_id}"
+        self.session.uploads[file_id] = data
+        document = Document(
+            file_id=file_id,
+            file_unique_id=unique_id,
+            file_name=name,
+            file_size=len(data) if declared_size is None else declared_size,
+        )
+        await self.feed(message=self.user_message(user_id, document=document, caption=caption))
 
     async def press(
         self, user_id: int, data: str, message_id: int = 77, *, accessible: bool = True

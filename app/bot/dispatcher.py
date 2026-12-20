@@ -1,3 +1,5 @@
+import asyncio
+
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -6,26 +8,41 @@ from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.handlers import errors, fallback, files, navigation, start
-from app.bot.middlewares import PrivateChatSessionMiddleware
+from app.bot.handlers import errors, fallback, files, my_requests, navigation, request_form, start
+from app.bot.middlewares import FormFocusMiddleware, PrivateChatSessionMiddleware
+from app.services.intake import Intake
 from app.storage import FileStorage
 from app.texts import fa
 
 ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member"]
+# Uploads are held in memory while checked and encrypted (at most 15 MB each); an album of
+# ten files would otherwise download all at once.
+PARALLEL_DOWNLOADS = 3
 
 
 def build_dispatcher(
     sessionmaker: async_sessionmaker[AsyncSession],
     file_storage: FileStorage,
     referral_sources: frozenset[str],
+    intake: Intake,
 ) -> Dispatcher:
     """The same dispatcher runs in production and in tests."""
-    dp = Dispatcher(file_storage=file_storage, referral_sources=referral_sources)
+    dp = Dispatcher(
+        file_storage=file_storage,
+        referral_sources=referral_sources,
+        intake=intake,
+        download_slots=asyncio.Semaphore(PARALLEL_DOWNLOADS),
+    )
     dp.update.outer_middleware(PrivateChatSessionMiddleware(sessionmaker))
+    focus = FormFocusMiddleware(intake)
+    dp.message.outer_middleware(focus)
+    dp.callback_query.outer_middleware(focus)
     dp.include_routers(
         start.build_router(),
         navigation.build_router(),
         files.build_router(),
+        request_form.build_router(),
+        my_requests.build_router(),
         fallback.build_router(),  # last: catches whatever the others did not handle
     )
     dp.errors.register(errors.on_error)
