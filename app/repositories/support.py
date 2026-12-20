@@ -4,7 +4,7 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -39,7 +39,9 @@ async def upsert_draft(
         .values(ticket_code=code, user_id=user_id, category=category, request_id=request_id)
         .on_conflict_do_update(
             index_elements=["user_id"],
-            index_where=SupportTicket.status == "draft",
+            # A literal predicate: with a bound parameter PostgreSQL cannot match the partial
+            # index once it switches to a generic plan.
+            index_where=text("status = 'draft'"),
             set_={"category": category, "request_id": request_id, "updated_at": func.now()},
         )
     )

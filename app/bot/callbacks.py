@@ -130,7 +130,7 @@ class Staff(CallbackData, prefix="s"):
 
     act: StaffAct
     id: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0
-    val: Annotated[str, Field(pattern=r"^[a-z_]{0,16}$")] = ""
+    val: Annotated[str, Field(pattern=r"^[a-z_]{0,20}$")] = ""
 
 
 class InputAct(StrEnum):

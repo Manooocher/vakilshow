@@ -8,7 +8,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, func, select, update
+from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -351,7 +351,7 @@ async def add_payment(session: AsyncSession, row: Payment) -> bool:
             verified_by=row.verified_by,
         )
         .on_conflict_do_nothing(
-            index_elements=["request_id"], index_where=Payment.status == "verified"
+            index_elements=["request_id"], index_where=text("status = 'verified'")
         )
         .returning(Payment.id)
     )
