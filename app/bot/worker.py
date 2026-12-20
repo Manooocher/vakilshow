@@ -24,7 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.bot import case_screens as cs
 from app.crypto import Cipher
 from app.logging import log_event
-from app.models import Notification, User
+from app.models import Notification, ServiceRequest, User
+from app.repositories import cases as cases_repo
 from app.repositories import outbox as repo
 from app.repositories import users as users_repo
 from app.services import cases, heartbeat, notices, notifications
@@ -59,6 +60,24 @@ async def deliver_due(
     return sent
 
 
+async def _retarget_staff_notice(session: AsyncSession, notification: Notification) -> None:
+    """A staff notice goes to whoever receives them now: if the lawyer was removed after the
+    row was written, the OWNER gets it instead (verifier F3)."""
+    if notification.template_key not in notices.STAFF_TEMPLATES:
+        return
+    if notification.request_id is None:
+        return
+    request = await session.get(ServiceRequest, notification.request_id)
+    if request is None:
+        return
+    service = await cases_repo.service_of(session, request)
+    current = await notifications.staff_recipient(session, service)
+    if current is not None and current != notification.recipient_user_id:
+        notification.recipient_user_id = current
+        await session.flush()
+        log_event(logger, "notification.retargeted", notification_id=notification.id)
+
+
 async def _deliver_one(
     bot: Bot,
     session: AsyncSession,
@@ -71,6 +90,7 @@ async def _deliver_one(
     if notification is None or notification.status != "pending":
         await session.commit()
         return False
+    await _retarget_staff_notice(session, notification)
     recipient = await session.get(User, notification.recipient_user_id)
     content = await notices.content(session, cipher, notification)
     await session.commit()

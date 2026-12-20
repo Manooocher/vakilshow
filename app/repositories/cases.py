@@ -233,9 +233,16 @@ async def add_contact(
 
 
 async def undelivered(session: AsyncSession, request_id: int) -> int:
-    stmt = select(func.count()).where(
-        Notification.request_id == request_id,
-        Notification.status.in_(["failed", "undeliverable"]),
+    """Messages to the customer of this request that did not arrive (not those to staff)."""
+    stmt = (
+        select(func.count())
+        .select_from(Notification)
+        .join(ServiceRequest, ServiceRequest.id == Notification.request_id)
+        .where(
+            Notification.request_id == request_id,
+            Notification.recipient_user_id == ServiceRequest.user_id,
+            Notification.status.in_(["failed", "undeliverable"]),
+        )
     )
     return int((await session.scalar(stmt)) or 0)
 
@@ -245,7 +252,10 @@ async def undelivered_total(session: AsyncSession, service_ids: Collection[int] 
         select(func.count())
         .select_from(Notification)
         .join(ServiceRequest, ServiceRequest.id == Notification.request_id)
-        .where(Notification.status.in_(["failed", "undeliverable"]))
+        .where(
+            Notification.recipient_user_id == ServiceRequest.user_id,
+            Notification.status.in_(["failed", "undeliverable"]),
+        )
     )
     return int((await session.scalar(_scoped(stmt, service_ids))) or 0)
 
