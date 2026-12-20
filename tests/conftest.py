@@ -1,5 +1,6 @@
 import hashlib
 from collections.abc import AsyncIterator
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -14,13 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.bot.dispatcher import build_bot, build_dispatcher
 from app.config import Settings
+from app.crypto import Cipher
 from app.db import create_engine, create_sessionmaker
-from app.models import FreeFile
+from app.models import Base, FreeFile, LegalService, Provider, ProviderLicence
+from app.services.intake import Intake
 from app.storage import FileStorage
 from tests.harness import FakeTelegram, RecordingSession
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLES = "users, referral_events, free_files, file_deliveries, service_heartbeats"
+TABLES = ", ".join(Base.metadata.tables)
 
 
 def alembic_config(connection: Connection) -> Config:
@@ -80,14 +83,92 @@ def file_storage(tmp_path: Path) -> FileStorage:
 
 
 @pytest.fixture
-def tg(sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage) -> FakeTelegram:
+def cipher(settings: Settings) -> Cipher:
+    return settings.cipher()
+
+
+@pytest.fixture
+def upload_storage(tmp_path: Path) -> FileStorage:
+    return FileStorage(tmp_path / "uploads")
+
+
+@pytest.fixture
+def intake(cipher: Cipher, upload_storage: FileStorage) -> Intake:
+    return Intake(cipher, upload_storage)
+
+
+def make_tg(
+    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage, intake: Intake
+) -> FakeTelegram:
+    """A fresh bot and dispatcher on the same database, as after a restart."""
     recording = RecordingSession()
     bot = build_bot("123456:TEST-TOKEN-not-a-real-token-AAAAAAAAAAA", session=recording)
     return FakeTelegram(
-        build_dispatcher(sessionmaker, file_storage, frozenset({"tg_channel", "ig_bio"})),
+        build_dispatcher(sessionmaker, file_storage, frozenset({"tg_channel", "ig_bio"}), intake),
         bot,
         recording,
     )
+
+
+@pytest.fixture
+def tg(
+    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage, intake: Intake
+) -> FakeTelegram:
+    return make_tg(sessionmaker, file_storage, intake)
+
+
+class MakeService(Protocol):
+    async def __call__(
+        self,
+        code: str = ...,
+        active: bool = ...,
+        licence: str | None = ...,
+        valid_days: int = ...,
+        sample: bool = ...,
+        title: str = ...,
+    ) -> LegalService: ...
+
+
+@pytest_asyncio.fixture
+async def make_service(session: AsyncSession) -> MakeService:
+    """A legal service with a lawyer. licence=None gives the lawyer no licence at all."""
+
+    async def factory(
+        code: str = "contract-review",
+        active: bool = True,
+        licence: str | None = "verified",
+        valid_days: int = 30,
+        sample: bool = False,
+        title: str = "بررسی قرارداد ملکی پیش از امضا",
+    ) -> LegalService:
+        provider = Provider(display_name="وکیل آزمایشی", is_sample=sample)
+        session.add(provider)
+        await session.flush()
+        if licence is not None:
+            session.add(
+                ProviderLicence(
+                    provider_id=provider.id,
+                    licence_number="L-1",
+                    issuing_body="کانون",
+                    valid_until=date.today() + timedelta(days=valid_days),
+                    status=licence,
+                )
+            )
+        service = LegalService(
+            code=code,
+            title=title,
+            description="توضیح خدمت.",
+            out_of_scope="دعاوی دادگاه.",
+            required_documents="متن قرارداد.",
+            provider_id=provider.id,
+            is_active=active,
+            is_sample=sample,
+        )
+        session.add(service)
+        await session.commit()
+        return service
+
+    return factory
 
 
 class MakeFile(Protocol):
