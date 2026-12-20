@@ -1,17 +1,20 @@
 """Screens of the staff panel and of the customer's answers and offers
-(docs/ux/flows.md, برش ۳, ک۱-ک۲۸ and م۱-م۱۵).
+(docs/ux/flows.md, برش ۳, ک۱-ک۲۸ and م۱-م۱۵; برش ۴, ک۲۹-ک۴۵ and م۱۶-م۲۳).
 
 Every value that comes from the database or from a person is HTML-escaped here. Texts that
 can be long are shortened for display only, so a message stays within Telegram's limit.
 """
 
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.bot.callbacks import (
+    CancelAct,
+    CancelRequest,
+    GetResult,
     InputAct,
     InputButton,
     Nav,
@@ -21,17 +24,27 @@ from app.bot.callbacks import (
     Screen,
     Staff,
     StaffAct,
+    TicketAct,
+    TicketButton,
+    ViewRequest,
 )
-from app.bot.form_screens import LABELS, MESSAGE_LIMIT, STATUS_LABELS, utf16_length
+from app.bot.form_screens import (
+    LABELS,
+    MESSAGE_LIMIT,
+    STATUS_LABELS,
+    STOP_REASON_LABELS,
+    utf16_length,
+)
 from app.models import LegalService, ServiceRequest, StaffMember
 from app.persian import amount, fa_digits, jalali_date, jalali_datetime, tehran_today
 from app.services import cases as cases_service
-from app.services import lawyers
+from app.services import heartbeat, lawyers
 from app.services.cases import CaseView, Overview
 from app.services.customer_cases import AnswerView, OfferView
 from app.services.inputs import InputState
 from app.services.notices import Content
 from app.services.staff import Invite, MemberView
+from app.services.support import StaffOverview
 from app.texts import fa
 
 type Rendered = tuple[str, InlineKeyboardMarkup | None]
@@ -48,6 +61,7 @@ QUEUE_LABELS = {
     "info": fa.QUEUE_INFO,
     "offer": fa.QUEUE_OFFER,
     "agreed": fa.QUEUE_AGREED,
+    "work": fa.QUEUE_WORK,
     "closed": fa.QUEUE_CLOSED,
 }
 QUOTE_STATUS = {
@@ -55,7 +69,9 @@ QUOTE_STATUS = {
     "accepted": fa.QUOTE_STATUS_ACCEPTED,
     "rejected": fa.QUOTE_STATUS_REJECTED,
     "expired": fa.QUOTE_STATUS_EXPIRED,
+    "withdrawn": fa.QUOTE_STATUS_WITHDRAWN,
 }
+STOP_REASONS = STOP_REASON_LABELS
 REASONS = {
     "out_of_scope": fa.REASON_OUT_OF_SCOPE,
     "deadline": fa.REASON_DEADLINE,
@@ -123,12 +139,29 @@ def money(value: int) -> str:
 
 # Staff: home, queue, search
 def staff_home(
-    member: StaffMember, overview: Overview | None, telegram_ok_at: datetime | None
+    member: StaffMember,
+    overview: Overview | None,
+    telegram_ok_at: datetime | None,
+    tickets: StaffOverview | None = None,
 ) -> Rendered:
     role = ROLE_LABELS[member.role]
+    support_row = (
+        []
+        if tickets is None
+        else [_s(fa.BTN_STAFF_SUPPORT.format(n=fa_digits(tickets.open)), StaffAct.SUPPORT)]
+    )
     if overview is None:
+        if tickets is not None and member.role == "OPERATOR":
+            text = fa.STAFF_HOME_SUPPORT.format(
+                role=role, open=fa_digits(tickets.open), mine=fa_digits(tickets.mine)
+            )
+            return text, _markup(
+                support_row,
+                [_s(fa.BTN_STAFF_SEARCH, StaffAct.SEARCH)],
+                [_nav(fa.BTN_MAIN_MENU, Screen.HOME)],
+            )
         return fa.STAFF_HOME_NO_CASES.format(role=role), _markup(
-            [_nav(fa.BTN_MAIN_MENU, Screen.HOME)]
+            support_row, [_nav(fa.BTN_MAIN_MENU, Screen.HOME)]
         )
     counts = overview.counts
     text = fa.STAFF_HOME.format(
@@ -137,9 +170,14 @@ def staff_home(
         info=fa_digits(counts["info"]),
         offer=fa_digits(counts["offer"]),
         agreed=fa_digits(counts["agreed"]),
+        work=fa_digits(counts["work"]),
         undelivered=fa_digits(overview.undelivered),
     )
-    rows = [[_s(fa.BTN_STAFF_QUEUE, StaffAct.QUEUE)], [_s(fa.BTN_STAFF_SEARCH, StaffAct.SEARCH)]]
+    rows = [
+        [_s(fa.BTN_STAFF_QUEUE, StaffAct.QUEUE)],
+        support_row,
+        [_s(fa.BTN_STAFF_SEARCH, StaffAct.SEARCH)],
+    ]
     if member.role == "OWNER":
         if telegram_ok_at is not None:
             text += "\n" + fa.STAFF_TELEGRAM_STATUS.format(when=jalali_datetime(telegram_ok_at))
@@ -195,6 +233,7 @@ def case(view: CaseView) -> Rendered:
         "question": "",
         "answer": "",
         "scope": "",
+        "note": "" if view.delivery is None else view.delivery.note,
     }
     if view.question is not None:
         values["question"] = view.question.question
@@ -234,8 +273,34 @@ def case(view: CaseView) -> Rendered:
                     scope=escape(v["scope"]),
                 )
             )
-        if view.reason_code is not None:
+        if view.agreement is not None:
+            parts.append(
+                fa.CASE_AGREEMENT_SECTION.format(
+                    date=jalali_date(view.agreement.signed_on),
+                    payment_first=fa.YES if view.agreement.payment_first else fa.NO,
+                )
+            )
+        if view.payment is not None:
+            parts.append(
+                fa.CASE_PAYMENT_SECTION.format(
+                    date=jalali_datetime(view.payment.verified_at),
+                    reference=escape(view.payment.reference),
+                )
+            )
+        if view.delivery is not None and view.delivery.delivered_at is not None:
+            parts.append(
+                fa.CASE_DELIVERY_SECTION.format(
+                    date=jalali_datetime(view.delivery.delivered_at),
+                    files=fa_digits(view.delivery.files),
+                    note=escape(v["note"]),
+                )
+            )
+        if view.reason_code is not None and request.status == "cancelled_by_office":
+            parts.append(fa.CASE_STOP_REASON.format(reason=STOP_REASONS.get(view.reason_code, "")))
+        elif view.reason_code is not None:
             parts.append(fa.CASE_REJECTED_REASON.format(reason=REASONS.get(view.reason_code, "")))
+        if view.cancelled_by_customer:
+            parts.append(fa.CASE_CANCELLED_BY_CUSTOMER)
         if view.phone is not None:
             parts.append(fa.CASE_PHONE.format(phone=escape(view.phone)))
         if view.undelivered:
@@ -243,7 +308,7 @@ def case(view: CaseView) -> Rendered:
         parts.append(fa.CASE_AUTO_DELETE)
         return "\n\n".join(parts)
 
-    text = fit(render, values, ("answer", "description", "question", "scope"))
+    text = fit(render, values, ("answer", "description", "note", "question", "scope"))
     doc_buttons = [
         _s(fa.BTN_CASE_DOC.format(n=fa_digits(i)), StaffAct.DOC, doc.id)
         for i, doc in enumerate(view.documents[:MAX_DOC_BUTTONS], start=1)
@@ -255,6 +320,15 @@ def case(view: CaseView) -> Rendered:
         rows.append([_s(fa.BTN_CASE_QUOTE, StaffAct.QUOTE, request.id)])
     if "reject" in view.actions:
         rows.append([_s(fa.BTN_CASE_REJECT, StaffAct.REJECT, request.id)])
+    for action, label, act in (
+        ("agreement", fa.BTN_CASE_AGREEMENT, StaffAct.AGREEMENT),
+        ("payment", fa.BTN_CASE_PAYMENT, StaffAct.PAYMENT),
+        ("deliver", fa.BTN_CASE_DELIVER, StaffAct.DELIVER),
+        ("close", fa.BTN_CASE_CLOSE, StaffAct.CLOSE),
+        ("stop", fa.BTN_CASE_STOP, StaffAct.STOP),
+    ):
+        if action in view.actions:
+            rows.append([_s(label, act, request.id)])
     rows.append([_s(fa.BTN_CASE_BACK, StaffAct.QUEUE), _s(fa.BTN_STAFF_HOME, StaffAct.HOME)])
     return text, _markup(*rows)
 
@@ -643,4 +717,217 @@ def notice(content: Content) -> Rendered:
     if content.template == "request_rejected":
         text = fa.REQUEST_REJECTED.format(code=code, reason=REASONS.get(content.reason, ""))
         return text, after_customer_action()
-    raise ValueError(f"unknown template {content.template}")
+    rendered = slice4_notice(content)
+    if rendered is None:
+        raise ValueError(f"unknown template {content.template}")
+    return rendered
+
+
+# Slice 4, staff: agreement (ک۲۹-ک۳۲)
+def agreement_step(state: InputState) -> Rendered:
+    cancel = [_in(fa.BTN_CANCEL, state.id, InputAct.CANCEL)]
+    back = [_in(fa.BTN_BACK, state.id, InputAct.BACK)]
+    if state.step <= 1:
+        days = [
+            _in(fa.BTN_TODAY, state.id, InputAct.DATE, "t"),
+            _in(fa.BTN_YESTERDAY, state.id, InputAct.DATE, "y"),
+        ]
+        return fa.AGREEMENT_DATE_PROMPT, _markup(days, cancel)
+    signed = jalali_date(date.fromisoformat(state.data.get("date", "")))
+    if state.step == 2:
+        return fa.AGREEMENT_PAYMENT_PROMPT.format(date=signed), _markup(
+            [_in(fa.BTN_PAYMENT_FIRST, state.id, InputAct.PAY_FIRST, "y")],
+            [_in(fa.BTN_NO_PAYMENT_FIRST, state.id, InputAct.PAY_FIRST, "n")],
+            back,
+            cancel,
+        )
+    status = "awaiting_payment" if state.data.get("pf") == "y" else "in_progress"
+    text = fa.AGREEMENT_CONFIRM.format(date=signed, status=STATUS_LABELS[status])
+    return text, _markup([_in(fa.BTN_CONFIRM_AGREEMENT, state.id, InputAct.SEND)], back, cancel)
+
+
+def agreement_date_invalid(state: InputState) -> Rendered:
+    prompt, markup = agreement_step(state)
+    return fa.AGREEMENT_DATE_INVALID + "\n\n" + prompt, markup
+
+
+# Slice 4, staff: payment (ک۳۳-ک۳۵)
+def payment_step(state: InputState) -> Rendered:
+    cancel = [_in(fa.BTN_CANCEL, state.id, InputAct.CANCEL)]
+    if state.step <= 1:
+        return fa.PAYMENT_REFERENCE_PROMPT, _markup(cancel)
+    text = fa.PAYMENT_CONFIRM.format(reference=escape(state.data.get("reference", "")))
+    return text, _markup(
+        [_in(fa.BTN_CONFIRM_PAYMENT, state.id, InputAct.SEND)],
+        [_in(fa.BTN_REWRITE, state.id, InputAct.REWRITE)],
+        cancel,
+    )
+
+
+def payment_invalid(state: InputState) -> Rendered:
+    prompt, markup = payment_step(state)
+    return fa.PAYMENT_REFERENCE_INVALID + "\n\n" + prompt, markup
+
+
+# Slice 4, staff: result (ک۳۶-ک۴۰)
+def delivery(state: InputState, draft: cases_service.DeliveryDraft, head: str = "") -> Rendered:
+    def render(v: dict[str, str]) -> str:
+        parts = [head] if head else []
+        parts.append(fa.DELIVERY_PROMPT)
+        if v["note"] or draft.files:
+            parts.append(
+                fa.DELIVERY_CURRENT.format(note=escape(v["note"]), files=fa_digits(draft.files))
+            )
+        return "\n\n".join(parts)
+
+    text = fit(render, {"note": draft.note}, ("note",))
+    rows = []
+    if draft.note:
+        rows.append([_in(fa.BTN_REVIEW_DELIVERY, state.id, InputAct.REVIEW)])
+    rows.append([_in(fa.BTN_CANCEL, state.id, InputAct.CANCEL)])
+    return text, _markup(*rows)
+
+
+def delivery_confirm(state: InputState, draft: cases_service.DeliveryDraft) -> Rendered:
+    text = fit(
+        lambda v: fa.DELIVERY_CONFIRM.format(note=escape(v["note"]), files=fa_digits(draft.files)),
+        {"note": draft.note},
+        ("note",),
+    )
+    return text, _markup(
+        [_in(fa.BTN_SEND_DELIVERY, state.id, InputAct.SEND)],
+        [_in(fa.BTN_BACK, state.id, InputAct.BACK)],
+        [_in(fa.BTN_CANCEL, state.id, InputAct.CANCEL)],
+    )
+
+
+# Slice 4, staff: close and stop (ک۴۱-ک۴۵)
+def close_confirm(request_id: int) -> Rendered:
+    return fa.CLOSE_CONFIRM, _markup(
+        [_s(fa.BTN_CONFIRM_CLOSE, StaffAct.CLOSE_YES, request_id)],
+        [_s(fa.BTN_BACK, StaffAct.CASE, request_id, "e")],
+    )
+
+
+def stop_reasons(request_id: int) -> Rendered:
+    rows = [
+        [_s(label, StaffAct.STOP_REASON, request_id, code)] for code, label in STOP_REASONS.items()
+    ]
+    rows.append([_s(fa.BTN_CANCEL, StaffAct.CASE, request_id, "e")])
+    return fa.STOP_REASONS_PROMPT, _markup(*rows)
+
+
+def stop_confirm(request_id: int, reason: str) -> Rendered:
+    return fa.STOP_CONFIRM.format(reason=STOP_REASONS[reason]), _markup(
+        [_s(fa.BTN_CONFIRM_STOP, StaffAct.STOP_YES, request_id, reason)],
+        [_s(fa.BTN_BACK, StaffAct.STOP, request_id)],
+    )
+
+
+# Slice 4, customer: cancel and result (م۱۶-م۲۱)
+def cancel_confirm(request_id: int) -> Rendered:
+    return fa.CANCEL_REQUEST_CONFIRM, _markup(
+        [
+            _b(
+                fa.BTN_CONFIRM_CANCEL_REQUEST,
+                CancelRequest(request_id=request_id, act=CancelAct.YES).pack(),
+            )
+        ],
+        [_b(fa.BTN_BACK, ViewRequest(request_id=request_id).pack())],
+    )
+
+
+def request_cancelled(request: ServiceRequest) -> Rendered:
+    return fa.REQUEST_CANCELLED.format(code=escape(request.tracking_code)), _markup(
+        [_nav(fa.BTN_MY_REQUESTS, Screen.MY_REQUESTS), _nav(fa.BTN_MAIN_MENU, Screen.HOME)]
+    )
+
+
+def result_again(code: str, note: str, files: int) -> str:
+    return fit(
+        lambda v: fa.RESULT_AGAIN.format(
+            code=escape(code), note=escape(v["note"]), files=fa_digits(files)
+        ),
+        {"note": note},
+        ("note",),
+    )
+
+
+def result_caption(number: int) -> str:
+    return fa.RESULT_FILE_CAPTION.format(n=fa_digits(number))
+
+
+def _bot_down(content: Content) -> str:
+    if content.since is None or content.until is None:  # impossible: both are set
+        raise ValueError("outage without times")
+    text = fa.BOT_WAS_DOWN_OWNER.format(
+        since=jalali_datetime(content.since), until=jalali_datetime(content.until)
+    )
+    if content.until - content.since >= heartbeat.UPDATES_AT_RISK_AFTER:
+        text += "\n\n" + fa.BOT_UPDATES_MAYBE_LOST
+    return text
+
+
+def slice4_notice(content: Content) -> Rendered | None:
+    """Notices added in slice 4; None for a template this function does not know."""
+    code = escape(content.code)
+    mine = [_nav(fa.BTN_MY_REQUESTS, Screen.MY_REQUESTS)]
+    support = [_nav(fa.BTN_SUPPORT, Screen.SUPPORT)]
+    template = content.template
+    if template == "agreement_recorded":
+        text = (
+            fa.AGREEMENT_RECORDED_PAYMENT if content.payment_first else fa.AGREEMENT_RECORDED_START
+        )
+        return text.format(code=code), _markup(mine)
+    if template == "payment_recorded":
+        return fa.PAYMENT_RECORDED.format(code=code), _markup(mine)
+    if template == "result_delivered":
+        text = fit(
+            lambda v: fa.RESULT_DELIVERED.format(code=code, note=escape(v["note"])),
+            {"note": content.note},
+            ("note",),
+        )
+        files = (
+            [_b(fa.BTN_GET_RESULT_FILES, GetResult(request_id=content.request_id).pack())]
+            if content.files
+            else []
+        )
+        return text, _markup(files, mine)
+    if template == "request_closed":
+        return fa.REQUEST_CLOSED_NOTICE.format(code=code), _markup(mine)
+    if template == "office_stopped":
+        text = fa.OFFICE_STOPPED.format(code=code, reason=STOP_REASONS.get(content.reason, ""))
+        return text, _markup(support, mine)
+    if template == "request_cancelled_staff":
+        return fa.REQUEST_CANCELLED_STAFF.format(code=code), _markup(
+            [_s(fa.BTN_OPEN_CASE, StaffAct.CASE, content.request_id, "n")]
+        )
+    ticket_staff = {
+        "ticket_new": fa.TICKET_NEW_STAFF,
+        "ticket_customer_replied": fa.TICKET_CUSTOMER_REPLIED_STAFF,
+        "ticket_referred": fa.TICKET_REFERRED_STAFF,
+    }
+    if template in ticket_staff:
+        return ticket_staff[template].format(code=code), _markup(
+            [_s(fa.BTN_OPEN_TICKET_STAFF, StaffAct.TICKET, content.ticket_id, "n")]
+        )
+    if template == "support_reply":
+        text = fit(
+            lambda v: fa.SUPPORT_REPLY_NOTICE.format(code=code, text=escape(v["text"])),
+            {"text": content.text},
+            ("text",),
+        )
+        view = TicketButton(ticket_id=content.ticket_id, act=TicketAct.VIEW).pack()
+        return text, _markup([_b(fa.BTN_OPEN_TICKET, view)], support)
+    if template == "support_closed":
+        return fa.SUPPORT_CLOSED_NOTICE.format(code=code), _markup(support)
+    if template == "licence_expiring":
+        if content.day is None:  # impossible: set for every licence
+            raise ValueError("licence without a date")
+        text = fa.LICENCE_EXPIRING_OWNER.format(
+            name=escape(content.name), date=jalali_date(content.day), days=fa_digits(content.days)
+        )
+        return text, _markup([_s(fa.BTN_STAFF_LAWYERS, StaffAct.LAWYERS)])
+    if template == "bot_was_down":
+        return _bot_down(content), _markup(_home_row())
+    return None

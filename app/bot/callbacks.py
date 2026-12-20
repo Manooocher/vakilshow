@@ -16,6 +16,8 @@ class Screen(StrEnum):
     REQUEST = "req"
     MY_REQUESTS = "mine"
     PRIVACY = "priv"
+    SUPPORT = "sup"
+    NEW_TICKET = "tnew"
 
 
 class Nav(CallbackData, prefix="m"):
@@ -103,6 +105,24 @@ class StaffAct(StrEnum):
     SERVICE = "ls"
     ACTIVATE = "la"
     DEACTIVATE_SERVICE = "ld"
+    # Slice 4 (docs/ux/flows.md, برش ۴)
+    AGREEMENT = "g"
+    PAYMENT = "y"
+    DELIVER = "v"
+    CLOSE = "z"
+    CLOSE_YES = "zy"
+    STOP = "w"
+    STOP_REASON = "wr"  # val: reason code
+    STOP_YES = "wy"  # val: reason code
+    SUPPORT = "u"  # val: queue name, or empty for the support menu
+    TICKET = "uc"  # id: ticket; val: n = new protected message, e = edit this one
+    TICKET_FILE = "ud"  # id: attachment
+    TICKET_REPLY = "ur"
+    TICKET_TAKE = "ua"
+    TICKET_REFER = "uf"
+    TICKET_REFER_YES = "ufy"
+    TICKET_CLOSE = "ux"
+    TICKET_CLOSE_YES = "uxy"
 
 
 class Staff(CallbackData, prefix="s"):
@@ -119,6 +139,12 @@ class InputAct(StrEnum):
     REWRITE = "rw"
     BACK = "bk"
     DAYS = "dy"  # val: number of days
+    # Slice 4
+    DATE = "dt"  # val: t (today) or y (yesterday)
+    PAY_FIRST = "pf"  # val: y or n
+    CATEGORY = "ct"  # val: support category
+    REQUEST = "rq"  # val: request id
+    REVIEW = "rv"
 
 
 class InputButton(CallbackData, prefix="in"):
@@ -127,7 +153,7 @@ class InputButton(CallbackData, prefix="in"):
 
     input_id: DbId
     act: InputAct
-    val: Annotated[str, Field(pattern=r"^[a-z0-9]{0,8}$")] = ""
+    val: Annotated[str, Field(pattern=r"^[a-z0-9]{0,20}$")] = ""
 
 
 INPUT_PREFIX = f"{InputButton.__prefix__}:"
@@ -148,3 +174,30 @@ class OfferAct(StrEnum):
 class OfferButton(CallbackData, prefix="o"):
     quote_id: DbId
     act: OfferAct
+
+
+# Slice 4: the customer's own request and support tickets
+class CancelAct(StrEnum):
+    CONFIRM = "c"
+    YES = "y"
+
+
+class CancelRequest(CallbackData, prefix="cn"):
+    request_id: DbId
+    act: CancelAct
+
+
+class GetResult(CallbackData, prefix="rf"):
+    request_id: DbId
+
+
+class TicketAct(StrEnum):
+    VIEW = "v"
+    REPLY = "r"
+    CLOSE = "x"
+    CLOSE_YES = "xy"
+
+
+class TicketButton(CallbackData, prefix="tk"):
+    ticket_id: DbId
+    act: TicketAct

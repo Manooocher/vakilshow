@@ -23,6 +23,7 @@ def buttons(markup: object) -> dict[str, str]:
     [
         (fa.BTN_FILES, fa.FILES_EMPTY),
         (fa.BTN_REQUEST, fa.REQUEST_CLOSED.format(contact=fa.OFFICE_CONTACT)),
+        (fa.BTN_SUPPORT, fa.SUPPORT_HOME),
         (fa.BTN_PRIVACY, fa.PRIVACY),
     ],
 )
@@ -40,7 +41,9 @@ async def test_each_menu_button_edits_to_its_screen_and_back_returns_home(
     assert tg.toasts() == [None]
 
     tg.clear()
-    await tg.press(111, buttons(screen.reply_markup)[fa.BTN_BACK])
+    # The support home (ش۱) leads back with «منوی اصلی»; the others with «بازگشت».
+    way_back = buttons(screen.reply_markup)
+    await tg.press(111, way_back.get(fa.BTN_BACK) or way_back[fa.BTN_MAIN_MENU])
     home = tg.last_screen()
     assert isinstance(home, EditMessageText)
     assert home.text == fa.MAIN_MENU
@@ -48,6 +51,7 @@ async def test_each_menu_button_edits_to_its_screen_and_back_returns_home(
         fa.BTN_FILES,
         fa.BTN_REQUEST,
         fa.BTN_MY_REQUESTS,
+        fa.BTN_SUPPORT,
         fa.BTN_PRIVACY,
     }
 
@@ -75,6 +79,7 @@ async def test_commands_always_show_the_menu(tg: FakeTelegram, command: str) -> 
         fa.BTN_FILES,
         fa.BTN_REQUEST,
         fa.BTN_MY_REQUESTS,
+        fa.BTN_SUPPORT,
         fa.BTN_PRIVACY,
     }
 

@@ -1,4 +1,5 @@
-"""Staff panel: /staff and every `s:` button (docs/ux/flows.md, برش ۳, ک۱-ک۲۷).
+"""Staff panel: /staff and every `s:` button (docs/ux/flows.md, برش ۳, ک۱-ک۲۷; برش ۴,
+ک۲۹-ک۴۵ and ت۱-ت۱۲).
 
 Handlers only translate. Who may see and do what is decided in app.services (staff, cases,
 lawyers), on every press: a button someone forged or kept gets the same checks as a fresh one.
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot import case_screens as cs
 from app.bot import keyboards as kb
 from app.bot import protected, screens
+from app.bot import support_screens as ss
 from app.bot.callbacks import Staff, StaffAct
 from app.bot.handlers import fallback
 from app.logging import log_event
@@ -25,6 +27,7 @@ from app.models import StaffMember, User
 from app.services import cases as cases_service
 from app.services import heartbeat, inputs, lawyers, notifications
 from app.services import staff as staff_service
+from app.services import support as support_service
 from app.services.container import AppServices
 from app.texts import fa
 
@@ -48,6 +51,15 @@ OWNER_ONLY = {
     StaffAct.DEACTIVATE_SERVICE,
 }
 EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
+STAFF_INPUTS = (
+    inputs.QUESTION,
+    inputs.QUOTE,
+    inputs.SEARCH,
+    inputs.AGREEMENT,
+    inputs.PAYMENT,
+    inputs.DELIVERY,
+    inputs.TICKET_ANSWER,
+)
 
 
 @dataclass(frozen=True)
@@ -66,11 +78,14 @@ async def home_screen(
 ) -> cs.Rendered:
     scope = await staff_service.case_scope(session, member)
     overview = None if scope == set() else await services.cases.overview(session, member)
+    tickets = None
+    if member.role in support_service.SEES_ALL or (member.role == "ADMIN" and overview is not None):
+        tickets = await services.support.overview(session, member)
     telegram_ok = None
     if member.role == "OWNER":
         telegram_ok = await heartbeat.telegram_ok_at(session)
         await session.commit()
-    return cs.staff_home(member, overview, telegram_ok)
+    return cs.staff_home(member, overview, telegram_ok, tickets)
 
 
 async def on_staff_command(
@@ -161,9 +176,10 @@ async def _case(ctx: Ctx) -> None:
 
 
 async def remove_input(session: AsyncSession, services: AppServices, member: StaffMember) -> None:
-    """Leaving a staff input (question, quote) by a case button discards what was typed."""
+    """Leaving a staff input by a panel button discards what was typed (a result draft and
+    its files stay on the case)."""
     state = await services.inputs.current(session, member.user_id, lock=True)
-    if state is not None and state.kind in (inputs.QUESTION, inputs.QUOTE, inputs.SEARCH):
+    if state is not None and state.kind in STAFF_INPUTS:
         await services.inputs.remove(session, state)
     await session.commit()
 
@@ -206,7 +222,7 @@ async def _document(ctx: Ctx) -> None:
 
 
 async def _search(ctx: Ctx) -> None:
-    if not staff_service.sees_cases(ctx.member):
+    if not staff_service.sees_cases(ctx.member) and ctx.member.role != "OPERATOR":
         await ctx.callback.answer(fa.STAFF_ROLE_TOAST)
         return
     await ctx.services.inputs.start(ctx.session, ctx.member.user_id, inputs.SEARCH, None)
@@ -452,6 +468,213 @@ async def _deactivate_service(ctx: Ctx) -> None:
     await _service(ctx, toast)
 
 
+# Slice 4: agreement, payment, result, close, stop
+async def _start_input(ctx: Ctx, action: str, kind: str) -> inputs.InputState | None:
+    outcome = await ctx.services.cases.check(ctx.session, ctx.member, ctx.data.id, action)
+    if await _refused(ctx, outcome, ctx.data.id):
+        return None
+    state = await ctx.services.inputs.start(ctx.session, ctx.member.user_id, kind, ctx.data.id)
+    state = await ctx.services.inputs.save(ctx.session, state, step=1, data={}, focused=True)
+    await ctx.session.commit()
+    return state
+
+
+async def _agreement(ctx: Ctx) -> None:
+    state = await _start_input(ctx, "agreement", inputs.AGREEMENT)
+    if state is not None:
+        await _show(ctx, cs.agreement_step(state))
+
+
+async def _payment(ctx: Ctx) -> None:
+    state = await _start_input(ctx, "payment", inputs.PAYMENT)
+    if state is not None:
+        await _show(ctx, cs.payment_step(state))
+
+
+async def _deliver(ctx: Ctx) -> None:
+    draft = await ctx.services.cases.delivery_draft(ctx.session, ctx.member, ctx.data.id)
+    if await _refused(ctx, draft, ctx.data.id) or not isinstance(
+        draft, cases_service.DeliveryDraft
+    ):
+        return
+    state = await ctx.services.inputs.start(
+        ctx.session, ctx.member.user_id, inputs.DELIVERY, ctx.data.id
+    )
+    state = await ctx.services.inputs.save(ctx.session, state, step=1, focused=True)
+    await ctx.session.commit()
+    await _show(ctx, cs.delivery(state, draft))
+
+
+async def _close(ctx: Ctx) -> None:
+    outcome = await ctx.services.cases.check(ctx.session, ctx.member, ctx.data.id, "close")
+    if not await _refused(ctx, outcome, ctx.data.id):
+        await _show(ctx, cs.close_confirm(ctx.data.id))
+
+
+async def _close_yes(ctx: Ctx) -> None:
+    outcome = await ctx.services.cases.close(ctx.session, ctx.member, ctx.data.id)
+    if not await _refused(ctx, outcome, ctx.data.id):
+        await _done(ctx, fa.CLOSE_DONE_STAFF)
+
+
+async def _stop(ctx: Ctx) -> None:
+    outcome = await ctx.services.cases.check(ctx.session, ctx.member, ctx.data.id, "stop")
+    if not await _refused(ctx, outcome, ctx.data.id):
+        await _show(ctx, cs.stop_reasons(ctx.data.id))
+
+
+async def _stop_reason(ctx: Ctx) -> None:
+    if ctx.data.val not in cases_service.STOP_REASONS:
+        await show_case(ctx, ctx.data.id, new=False, toast=fa.STAFF_STALE_TOAST)
+        return
+    outcome = await ctx.services.cases.check(ctx.session, ctx.member, ctx.data.id, "stop")
+    if not await _refused(ctx, outcome, ctx.data.id):
+        await _show(ctx, cs.stop_confirm(ctx.data.id, ctx.data.val))
+
+
+async def _stop_yes(ctx: Ctx) -> None:
+    outcome = await ctx.services.cases.stop(ctx.session, ctx.member, ctx.data.id, ctx.data.val)
+    if not await _refused(ctx, outcome, ctx.data.id):
+        await _done(ctx, fa.STOP_DONE_STAFF)
+
+
+async def _done(ctx: Ctx, text: str) -> None:
+    await announce_done(
+        ctx.callback, ctx.bot, ctx.session, ctx.services, ctx.member, text, ctx.data.id
+    )
+
+
+# Slice 4: support tickets
+async def _support(ctx: Ctx) -> None:
+    await remove_input(ctx.session, ctx.services, ctx.member)
+    if not ctx.services.support.sees_tickets(ctx.member):
+        await ctx.callback.answer(fa.STAFF_ROLE_TOAST)
+        return
+    overview = await ctx.services.support.overview(ctx.session, ctx.member)
+    name = ctx.data.val
+    if name not in support_service.STAFF_QUEUES:
+        await _show(ctx, ss.staff_menu(overview))
+        return
+    found = await ctx.services.support.queue(ctx.session, ctx.member, name)
+    count = {"open": overview.open, "answered": overview.answered, "mine": overview.mine}
+    await _show(ctx, ss.staff_list(name, count.get(name, len(found)), found))
+
+
+async def show_ticket(ctx: Ctx, ticket_id: int, *, new: bool, toast: str | None = None) -> None:
+    view = await ctx.services.support.staff_view(ctx.session, ctx.member, ticket_id)
+    if view is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    rendered = ss.staff_ticket(view, ctx.member)
+    if new:
+        await ctx.callback.answer(toast)
+        await protected.send(ctx.bot, ctx.session, ctx.callback.from_user.id, *rendered)
+    else:
+        await _show(ctx, rendered, toast)
+
+
+async def _ticket(ctx: Ctx) -> None:
+    await remove_input(ctx.session, ctx.services, ctx.member)
+    await show_ticket(ctx, ctx.data.id, new=ctx.data.val != "e")
+
+
+async def _ticket_file(ctx: Ctx) -> None:
+    found = await ctx.services.support.file(ctx.session, ctx.member, ctx.data.id)
+    if found is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    attachment, ticket, number = found
+    data = await ctx.services.documents.read(attachment)
+    if data is None:
+        await ctx.services.support.log_view(ctx.session, ctx.member, attachment.id, "failed")
+        await ctx.callback.answer(fa.DOC_MISSING_TOAST)
+        return
+    filename = f"{ticket.ticket_code}-{number}.{EXTENSIONS.get(attachment.mime_type, 'bin')}"
+    try:
+        sent = await ctx.bot.send_document(
+            ctx.callback.from_user.id,
+            BufferedInputFile(data, filename=filename),
+            caption=ss.file_caption(number, ticket.ticket_code),
+            protect_content=True,
+        )
+    except TelegramAPIError as exc:
+        log_event(
+            logger,
+            "document.send_failed",
+            level=logging.WARNING,
+            attachment_id=attachment.id,
+            error=type(exc).__name__,
+        )
+        await ctx.services.support.log_view(ctx.session, ctx.member, attachment.id, "failed")
+        await ctx.callback.answer(fa.DOC_VIEW_FAILED_TOAST)
+        return
+    await ctx.services.support.log_view(ctx.session, ctx.member, attachment.id, "sent")
+    await notifications.record_protected_message(
+        ctx.session, ctx.callback.from_user.id, sent.message_id, ctx.now
+    )
+    await ctx.callback.answer()
+
+
+async def _ticket_reply(ctx: Ctx) -> None:
+    outcome = await ctx.services.support.start_answer(ctx.session, ctx.member, ctx.data.id)
+    if isinstance(outcome, support_service.NotFound):
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+    elif isinstance(outcome, support_service.Closed):
+        await show_ticket(ctx, ctx.data.id, new=False, toast=fa.TICKET_CLOSED_STAFF_TOAST)
+    else:
+        await _show(ctx, ss.answer_prompt(outcome.id))
+
+
+async def _ticket_take(ctx: Ctx) -> None:
+    outcome = await ctx.services.support.take(ctx.session, ctx.member, ctx.data.id)
+    if isinstance(outcome, support_service.NotFound):
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    toast = fa.TICKET_TAKEN_TOAST if isinstance(outcome, support_service.Sent) else None
+    await show_ticket(ctx, ctx.data.id, new=False, toast=toast or fa.STAFF_STALE_TOAST)
+
+
+async def _ticket_refer(ctx: Ctx) -> None:
+    view = await ctx.services.support.staff_view(ctx.session, ctx.member, ctx.data.id)
+    if view is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    if not view.can_refer or view.request_code is None:
+        await ctx.callback.answer(fa.TICKET_REFER_IMPOSSIBLE_TOAST)
+        return
+    await _show(ctx, ss.refer_confirm(ctx.data.id, view.request_code))
+
+
+async def _ticket_refer_yes(ctx: Ctx) -> None:
+    outcome = await ctx.services.support.refer(ctx.session, ctx.member, ctx.data.id)
+    if isinstance(outcome, support_service.NotFound):
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+    elif isinstance(outcome, support_service.Impossible):
+        await ctx.callback.answer(fa.TICKET_REFER_IMPOSSIBLE_TOAST)
+    else:
+        await show_ticket(ctx, ctx.data.id, new=False, toast=fa.TICKET_REFERRED_TOAST)
+
+
+async def _ticket_close(ctx: Ctx) -> None:
+    view = await ctx.services.support.staff_view(ctx.session, ctx.member, ctx.data.id)
+    if view is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    if view.ticket.status == "closed":
+        await _show(ctx, ss.staff_ticket(view, ctx.member), fa.STAFF_STALE_TOAST)
+        return
+    await _show(ctx, ss.staff_close_confirm(ctx.data.id))
+
+
+async def _ticket_close_yes(ctx: Ctx) -> None:
+    outcome = await ctx.services.support.close(ctx.session, ctx.member, ctx.data.id, ctx.now)
+    if isinstance(outcome, support_service.NotFound):
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    toast = fa.TICKET_CLOSED_TOAST if isinstance(outcome, support_service.Sent) else None
+    await show_ticket(ctx, ctx.data.id, new=False, toast=toast or fa.STAFF_STALE_TOAST)
+
+
 ACTIONS = {
     StaffAct.HOME: _home,
     StaffAct.QUEUE: _queue,
@@ -478,6 +701,23 @@ ACTIONS = {
     StaffAct.SERVICE: _service,
     StaffAct.ACTIVATE: _activate,
     StaffAct.DEACTIVATE_SERVICE: _deactivate_service,
+    StaffAct.AGREEMENT: _agreement,
+    StaffAct.PAYMENT: _payment,
+    StaffAct.DELIVER: _deliver,
+    StaffAct.CLOSE: _close,
+    StaffAct.CLOSE_YES: _close_yes,
+    StaffAct.STOP: _stop,
+    StaffAct.STOP_REASON: _stop_reason,
+    StaffAct.STOP_YES: _stop_yes,
+    StaffAct.SUPPORT: _support,
+    StaffAct.TICKET: _ticket,
+    StaffAct.TICKET_FILE: _ticket_file,
+    StaffAct.TICKET_REPLY: _ticket_reply,
+    StaffAct.TICKET_TAKE: _ticket_take,
+    StaffAct.TICKET_REFER: _ticket_refer,
+    StaffAct.TICKET_REFER_YES: _ticket_refer_yes,
+    StaffAct.TICKET_CLOSE: _ticket_close,
+    StaffAct.TICKET_CLOSE_YES: _ticket_close_yes,
 }
 
 

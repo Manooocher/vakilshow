@@ -42,6 +42,12 @@ STEP_TEXTS = {
     Step.CONTRACT: fa.STEP_CONTRACT,
     Step.DEADLINE: fa.STEP_DEADLINE,
 }
+STOP_REASON_LABELS = {
+    "no_agreement": fa.STOP_REASON_NO_AGREEMENT,
+    "no_payment": fa.STOP_REASON_NO_PAYMENT,
+    "customer_withdrew": fa.STOP_REASON_CUSTOMER_WITHDREW,
+    "office_unable": fa.STOP_REASON_OFFICE_UNABLE,
+}
 STATUS_LABELS = {
     "pending_review": fa.STATUS_PENDING_REVIEW,
     "needs_information": fa.STATUS_NEEDS_INFORMATION,
@@ -251,4 +257,14 @@ def request_detail(detail: RequestDetail) -> Rendered:
         submitted=jalali_datetime(detail.request.submitted_at),
         docs=fa_digits(detail.documents),
     )
-    return text, kb.request_detail(detail.open_question, detail.open_quote)
+    if detail.stop_reason is not None:
+        text += "\n\n" + fa.DETAIL_STOP_REASON.format(
+            reason=STOP_REASON_LABELS.get(detail.stop_reason, "")
+        )
+    return text, kb.request_detail(
+        detail.open_question,
+        detail.open_quote,
+        request_id=detail.request.id,
+        can_cancel=detail.can_cancel,
+        has_result=detail.has_result,
+    )

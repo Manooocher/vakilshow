@@ -123,7 +123,10 @@ async def test_operator_and_editor_see_no_cases(
         tg.clear()
         await tg.send_text(telegram_id, "/staff")
         assert tg.texts()[0].startswith("پنل کارکنان")
-        assert "در این نسخه پرونده‌ای به این نقش سپرده نمی‌شود" in tg.texts()[0]
+        if role == "OPERATOR":  # from slice 4 the operator works on support tickets
+            assert "تیکت‌های منتظر پاسخ: ۰" in tg.texts()[0]
+        else:
+            assert "در این نسخه پرونده‌ای به این نقش سپرده نمی‌شود" in tg.texts()[0]
         await tg.press(telegram_id, case_button(request.id))
         await tg.press(telegram_id, s(StaffAct.DOC, docs[0].id))
         await tg.press(telegram_id, s(StaffAct.QUEUE, val="new"))

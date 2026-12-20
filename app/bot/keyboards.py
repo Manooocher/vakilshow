@@ -4,9 +4,12 @@ from collections.abc import Sequence
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.bot.callbacks import (
+    CancelAct,
+    CancelRequest,
     Form,
     FormAction,
     GetFile,
+    GetResult,
     Nav,
     OfferAct,
     OfferButton,
@@ -35,6 +38,7 @@ def main_menu() -> InlineKeyboardMarkup:
             [_nav(fa.BTN_FILES, Screen.FILES)],
             [_nav(fa.BTN_REQUEST, Screen.REQUEST)],
             [_nav(fa.BTN_MY_REQUESTS, Screen.MY_REQUESTS)],
+            [_nav(fa.BTN_SUPPORT, Screen.SUPPORT)],
             [_nav(fa.BTN_PRIVACY, Screen.PRIVACY)],
         ]
     )
@@ -199,7 +203,12 @@ def my_requests(
 
 
 def request_detail(
-    open_question: int | None = None, open_quote: int | None = None
+    open_question: int | None = None,
+    open_quote: int | None = None,
+    *,
+    request_id: int = 0,
+    can_cancel: bool = False,
+    has_result: bool = False,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if open_question is not None:
@@ -213,5 +222,10 @@ def request_detail(
                 )
             ]
         )
+    if has_result:
+        rows.append([_button(fa.BTN_GET_RESULT, GetResult(request_id=request_id).pack())])
+    if can_cancel:
+        cancel = CancelRequest(request_id=request_id, act=CancelAct.CONFIRM).pack()
+        rows.append([_button(fa.BTN_CANCEL_SUBMITTED, cancel)])
     rows.append([_nav(fa.BTN_BACK, Screen.MY_REQUESTS), _nav(fa.BTN_MAIN_MENU, Screen.HOME)])
     return InlineKeyboardMarkup(inline_keyboard=rows)

@@ -19,6 +19,7 @@ from app.bot.handlers import (
     request_form,
     staff,
     start,
+    support,
 )
 from app.bot.middlewares import FormFocusMiddleware, PrivateChatSessionMiddleware
 from app.services.container import AppServices
@@ -54,6 +55,7 @@ def build_dispatcher(
         staff.build_router(),
         # Before the form: the phone keyboard's buttons must not be read as form answers.
         customer_cases.build_router(),
+        support.build_router(),
         navigation.build_router(),
         files.build_router(),
         request_form.build_router(),

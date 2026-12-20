@@ -1,9 +1,12 @@
 """Typed input outside the request form, and its `in:` buttons: the staff question (ک۶-ک۸),
-the quote steps (ک۹-ک۱۳), the tracking-code search (ک۱۷-ک۱۸) and the customer's answer
-(م۲-م۵)."""
+the quote steps (ک۹-ک۱۳), the tracking-code search (ک۱۷-ک۱۸), the customer's answer
+(م۲-م۵), and from slice 4 the agreement (ک۲۹-ک۳۲), payment (ک۳۳-ک۳۵), result (ک۳۶-ک۴۰),
+staff ticket answer (ت۵-ت۷) and the customer's support messages (ش۴-ش۱۱)."""
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
+from datetime import date, timedelta
 from typing import Any
 
 from aiogram import Bot, F, Router
@@ -14,22 +17,33 @@ from app.bot import case_screens as cs
 from app.bot import downloads, protected, screens
 from app.bot import form_screens as fs
 from app.bot import keyboards as kb
+from app.bot import support_screens as ss
 from app.bot.callbacks import InputAct, InputButton
 from app.bot.handlers import fallback
+from app.bot.handlers import support as support_handlers
 from app.bot.handlers.staff import announce_done, home_screen
-from app.models import StaffMember, User
-from app.persian import fa_digits, parse_amount
+from app.models import ServiceRequest, StaffMember, User
+from app.persian import fa_digits, parse_amount, parse_jalali, tehran_today
 from app.services import cases as cases_service
 from app.services import customer_cases as cc
 from app.services import heartbeat, inputs, my_requests
 from app.services import staff as staff_service
+from app.services import support as support_service
 from app.services.container import AppServices
 from app.services.inputs import InputState
 from app.texts import fa
 
 logger = logging.getLogger(__name__)
 
-STAFF_KINDS = (inputs.QUESTION, inputs.QUOTE, inputs.SEARCH)
+# Staff inputs that take text only; a file sent to them is not downloaded.
+STAFF_TEXT_KINDS = (
+    inputs.QUESTION,
+    inputs.QUOTE,
+    inputs.SEARCH,
+    inputs.AGREEMENT,
+    inputs.PAYMENT,
+    inputs.TICKET_ANSWER,
+)
 
 
 async def focused_input(
@@ -82,11 +96,28 @@ async def on_text(
     if state.kind == inputs.ANSWER:
         await _answer_text(message, session, db_user, services, text)
         return
+    if state.kind in support_handlers.CUSTOMER_KINDS:
+        await support_handlers.draft_text(message, session, db_user, services, text)
+        return
     member = await _staff_member(session, services, state)
     if member is None:
         await fallback.unknown_text(message)
         return
     send = message.chat.id
+    if state.kind in SLICE4_TEXT:
+        await SLICE4_TEXT[state.kind](message, bot, session, services, member, state, text)
+        return
+    if state.kind == inputs.SEARCH and text.strip().upper().startswith("S-"):
+        ticket_id = await services.support.find(session, member, text)
+        if ticket_id is None:
+            await reply(message, cs.search_not_found())
+            return
+        await services.inputs.remove(session, state)
+        await session.commit()
+        ticket = await services.support.staff_view(session, member, ticket_id)
+        if ticket is not None:
+            await protected.send(bot, session, send, *ss.staff_ticket(ticket, member))
+        return
     if state.kind == inputs.SEARCH:
         request_id = await services.cases.find(session, member, text)
         if request_id is None:
@@ -177,9 +208,14 @@ async def on_other(
     input_state: InputState,
     download_slots: asyncio.Semaphore,
 ) -> None:
-    if input_state.kind in STAFF_KINDS:
-        # Staff inputs take text only; nothing is downloaded.
+    if input_state.kind in STAFF_TEXT_KINDS:
         await message.answer(fa.INPUT_EXPECTS_TEXT)
+        return
+    if input_state.kind in support_handlers.CUSTOMER_KINDS:
+        await support_handlers.draft_file(message, bot, session, db_user, services, download_slots)
+        return
+    if input_state.kind == inputs.DELIVERY:
+        await _delivery_file(message, bot, session, services, input_state, download_slots)
         return
     incoming = downloads.incoming_file(message)
     if isinstance(incoming, str):
@@ -254,8 +290,13 @@ async def on_button(
     if state.kind == inputs.ANSWER:
         await _send_answer(callback, bot, session, db_user, services, state, callback_data)
         return
+    if state.kind in support_handlers.CUSTOMER_KINDS:
+        await support_handlers.input_button(
+            callback, bot, session, db_user, services, state, callback_data
+        )
+        return
     member = await _staff_member(session, services, state)
-    if member is None or state.kind not in (inputs.QUESTION, inputs.QUOTE):
+    if member is None or state.kind not in (inputs.QUESTION, inputs.QUOTE, *SLICE4_BUTTONS):
         await fallback.expired_button(callback, bot)
         return
     request_id = state.target_id or 0
@@ -263,7 +304,15 @@ async def on_button(
     if act == InputAct.CANCEL:
         await services.inputs.remove(session, state)
         await session.commit()
+        if state.kind == inputs.TICKET_ANSWER:
+            await _show_ticket(callback, bot, session, services, member, request_id)
+            return
         await _show_case(callback, bot, session, services, member, request_id)
+        return
+    if state.kind in SLICE4_BUTTONS:
+        await SLICE4_BUTTONS[state.kind](
+            callback, bot, session, services, member, state, callback_data
+        )
         return
     if state.kind == inputs.QUESTION:
         await _question_button(callback, bot, session, services, member, state, act)
@@ -285,6 +334,9 @@ async def _input_gone(
     if member is not None:
         await callback.answer(fa.STAFF_STALE_TOAST)
         await protected.show(callback, bot, session, await home_screen(session, member, services))
+        return
+    if data.act == InputAct.SEND and data.val == ss.SENT_MARK:
+        await support_handlers.sent_twice(callback, bot, session, db_user, services)
         return
     if data.act == InputAct.SEND:
         # Most likely the answer was already sent (a double tap): show the list.
@@ -438,6 +490,424 @@ async def _send_answer(
             await screens.show(callback, bot, fs.request_detail(detail))
     else:
         await _input_gone(callback, bot, session, db_user, services, data)
+
+
+# Slice 4, staff: agreement, payment, result, ticket answer
+type TextHandler = Callable[
+    [Message, Bot, AsyncSession, AppServices, StaffMember, InputState, str], Awaitable[None]
+]
+type ButtonHandler = Callable[
+    [CallbackQuery, Bot, AsyncSession, AppServices, StaffMember, InputState, InputButton],
+    Awaitable[None],
+]
+
+
+async def _agreement_text(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    text: str,
+) -> None:
+    chat = message.chat.id
+    if state.step != 1:
+        prompt, markup = cs.agreement_step(state)
+        await protected.send(bot, session, chat, fa.USE_BUTTONS + "\n\n" + prompt, markup)
+        return
+    try:
+        signed = parse_jalali(text)
+    except ValueError:
+        await protected.send(bot, session, chat, *cs.agreement_date_invalid(state))
+        return
+    await _agreement_date(bot, session, services, member, state, signed, chat, None)
+
+
+async def _agreement_date(
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    signed: date,
+    chat: int,
+    callback: CallbackQuery | None,
+) -> None:
+    request = await services.cases.check(session, member, state.target_id or 0, "agreement")
+    if not isinstance(request, ServiceRequest):
+        await services.inputs.remove(session, state)
+        await session.commit()
+        if callback is not None:
+            await _show_case(
+                callback,
+                bot,
+                session,
+                services,
+                member,
+                state.target_id or 0,
+                fa.STAFF_STALE_TOAST,
+            )
+        return
+    if not cases_service.agreement_date_ok(signed, request.submitted_at, heartbeat.now_utc()):
+        rendered = cs.agreement_date_invalid(state)
+    else:
+        state = await services.inputs.save(
+            session, state, step=2, data={"date": signed.isoformat()}, focused=False
+        )
+        await session.commit()
+        rendered = cs.agreement_step(state)
+    if callback is None:
+        await protected.send(bot, session, chat, *rendered)
+    else:
+        await callback.answer()
+        await protected.show(callback, bot, session, rendered)
+
+
+async def _agreement_button(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    data: InputButton,
+) -> None:
+    act = data.act
+    if act == InputAct.DATE and state.step == 1 and data.val in ("t", "y"):
+        today = tehran_today(heartbeat.now_utc())
+        signed = today if data.val == "t" else today - timedelta(days=1)
+        await _agreement_date(
+            bot, session, services, member, state, signed, callback.from_user.id, callback
+        )
+        return
+    if act == InputAct.PAY_FIRST and state.step == 2 and data.val in ("y", "n"):
+        state = await services.inputs.save(
+            session, state, step=3, data=state.data | {"pf": data.val}
+        )
+    elif act == InputAct.BACK and state.step > 1:
+        state = await services.inputs.save(
+            session, state, step=state.step - 1, focused=state.step == 2
+        )
+    elif act == InputAct.SEND and state.step == 3:
+        outcome = await services.cases.record_agreement(
+            session,
+            member,
+            state.target_id or 0,
+            signed_on=date.fromisoformat(state.data.get("date", "")),
+            payment_first=state.data.get("pf") == "y",
+            now=heartbeat.now_utc(),
+        )
+        if isinstance(outcome, cases_service.Invalid):
+            state = await services.inputs.save(session, state, step=1, data={}, focused=True)
+            await session.commit()
+            await callback.answer()
+            await protected.show(callback, bot, session, cs.agreement_date_invalid(state))
+            return
+        await _finish(
+            callback, bot, session, services, member, state, outcome, fa.AGREEMENT_DONE_STAFF
+        )
+        return
+    else:
+        await callback.answer(fa.STAFF_STALE_TOAST)
+        await protected.show(callback, bot, session, cs.agreement_step(state))
+        return
+    await session.commit()
+    await callback.answer()
+    await protected.show(callback, bot, session, cs.agreement_step(state))
+
+
+async def _payment_text(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    text: str,
+) -> None:
+    chat = message.chat.id
+    reference = text.strip()
+    if state.step != 1:
+        prompt, markup = cs.payment_step(state)
+        await protected.send(bot, session, chat, fa.USE_BUTTONS + "\n\n" + prompt, markup)
+        return
+    if not cases_service.MIN_REFERENCE <= len(reference) <= cases_service.MAX_REFERENCE:
+        await protected.send(bot, session, chat, *cs.payment_invalid(state))
+        return
+    state = await services.inputs.save(
+        session, state, step=2, data={"reference": reference}, focused=False
+    )
+    await session.commit()
+    await protected.send(bot, session, chat, *cs.payment_step(state))
+
+
+async def _payment_button(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    data: InputButton,
+) -> None:
+    if data.act == InputAct.REWRITE:
+        state = await services.inputs.save(session, state, step=1, focused=True)
+        await session.commit()
+        await callback.answer()
+        await protected.show(callback, bot, session, cs.payment_step(state))
+        return
+    if data.act != InputAct.SEND or state.step != 2:
+        await callback.answer(fa.STAFF_STALE_TOAST)
+        await protected.show(callback, bot, session, cs.payment_step(state))
+        return
+    outcome = await services.cases.record_payment(
+        session, member, state.target_id or 0, state.data.get("reference", "")
+    )
+    await _finish(callback, bot, session, services, member, state, outcome, fa.PAYMENT_DONE_STAFF)
+
+
+def _delivery_head(reason: str) -> str:
+    if reason == "too_short":
+        return fa.TEXT_TOO_SHORT.format(min=fa_digits(cases_service.MIN_TEXT))
+    if reason == "too_long":
+        return fa.TEXT_TOO_LONG.format(max=fa_digits(cases_service.MAX_NOTE))
+    if reason == "limit":
+        return fa.DELIVERY_FILE_LIMIT
+    return fs.document_error(reason)
+
+
+async def _delivery_text(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    text: str,
+) -> None:
+    outcome = await services.cases.delivery_note(session, member, state.target_id or 0, text)
+    await _delivery_outcome(
+        message, bot, session, services, member, state, outcome, fa.DELIVERY_NOTE_SAVED
+    )
+
+
+async def _delivery_outcome(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    outcome: object,
+    head: str,
+) -> None:
+    chat = message.chat.id
+    if isinstance(outcome, cases_service.DeliveryDraft):
+        await protected.send(bot, session, chat, *cs.delivery(state, outcome, head))
+    elif isinstance(outcome, cases_service.DraftRejected):
+        rendered = cs.delivery(state, outcome.draft, _delivery_head(outcome.reason))
+        await protected.send(bot, session, chat, *rendered)
+    else:  # the case moved on, or the member may no longer send the result
+        await services.inputs.remove(session, state)
+        await session.commit()
+        await message.answer(fa.STAFF_STALE_TOAST)
+
+
+async def _delivery_file(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    state: InputState,
+    download_slots: asyncio.Semaphore,
+) -> None:
+    member = await _staff_member(session, services, state)
+    if member is None:
+        await fallback.unknown_text(message)
+        return
+    request_id = state.target_id or 0
+    incoming = downloads.incoming_file(message)
+    if isinstance(incoming, str):
+        draft = await services.cases.delivery_draft(session, member, request_id)
+        await _delivery_outcome(
+            message,
+            bot,
+            session,
+            services,
+            member,
+            state,
+            cases_service.DraftRejected(incoming, draft)
+            if isinstance(draft, cases_service.DeliveryDraft)
+            else draft,
+            "",
+        )
+        return
+    file_id, unique_id, name, claimed = incoming
+    checked = await services.cases.delivery_room(session, member, request_id, unique_id)
+    if not isinstance(checked, cases_service.DeliveryDraft):
+        await _delivery_outcome(message, bot, session, services, member, state, checked, "")
+        return
+    data = await downloads.download(bot, file_id, download_slots)
+    if isinstance(data, str):
+        rejected = cases_service.DraftRejected(data, checked)
+        await _delivery_outcome(message, bot, session, services, member, state, rejected, "")
+        return
+    outcome = await services.cases.delivery_file(
+        session,
+        member,
+        request_id,
+        data=data,
+        claimed_type=claimed,
+        original_name=name,
+        file_unique_id=unique_id,
+    )
+    head = fa.DELIVERY_FILE_RECEIVED
+    if message.caption:
+        head += "\n" + fa.DOC_CAPTION_IGNORED
+    await _delivery_outcome(message, bot, session, services, member, state, outcome, head)
+
+
+async def _delivery_button(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    data: InputButton,
+) -> None:
+    request_id = state.target_id or 0
+    draft = await services.cases.delivery_draft(session, member, request_id)
+    if not isinstance(draft, cases_service.DeliveryDraft):
+        await services.inputs.remove(session, state)
+        await session.commit()
+        await _show_case(callback, bot, session, services, member, request_id, fa.STAFF_STALE_TOAST)
+        return
+    if data.act == InputAct.REVIEW:
+        if len(draft.note) < cases_service.MIN_TEXT:
+            await callback.answer(fa.DELIVERY_NOTE_NEEDED_TOAST)
+            return
+        await services.inputs.save(session, state, step=2, focused=False)
+        await session.commit()
+        await callback.answer()
+        await protected.show(callback, bot, session, cs.delivery_confirm(state, draft))
+        return
+    if data.act == InputAct.BACK:
+        state = await services.inputs.save(session, state, step=1, focused=True)
+        await session.commit()
+        await callback.answer()
+        await protected.show(callback, bot, session, cs.delivery(state, draft))
+        return
+    if data.act == InputAct.SEND and state.step == 2:
+        outcome = await services.cases.deliver(session, member, request_id, heartbeat.now_utc())
+        if isinstance(outcome, cases_service.DeliveryDraft):
+            await callback.answer(fa.DELIVERY_NOTE_NEEDED_TOAST)
+            return
+        await _finish(
+            callback, bot, session, services, member, state, outcome, fa.DELIVERY_DONE_STAFF
+        )
+        return
+    await callback.answer(fa.STAFF_STALE_TOAST)
+    await protected.show(callback, bot, session, cs.delivery(state, draft))
+
+
+async def _ticket_answer_text(
+    message: Message,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    text: str,
+) -> None:
+    chat = message.chat.id
+    answer = text.strip()
+    if len(answer) < support_service.MIN_STAFF_TEXT:
+        error = fa.TEXT_TOO_SHORT.format(min=fa_digits(support_service.MIN_STAFF_TEXT))
+    elif len(answer) > support_service.MAX_TEXT:
+        error = fa.TEXT_TOO_LONG.format(max=fa_digits(support_service.MAX_TEXT))
+    else:
+        state = await services.inputs.save(
+            session, state, step=2, data={"text": answer}, focused=False
+        )
+        await session.commit()
+        await protected.send(bot, session, chat, *ss.answer_confirm(state.id, answer))
+        return
+    prompt, markup = ss.answer_prompt(state.id)
+    await protected.send(bot, session, chat, error + "\n\n" + prompt, markup)
+
+
+async def _ticket_answer_button(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    state: InputState,
+    data: InputButton,
+) -> None:
+    ticket_id = state.target_id or 0
+    if data.act == InputAct.REWRITE:
+        state = await services.inputs.save(session, state, step=1, focused=True)
+        await session.commit()
+        await callback.answer()
+        await protected.show(callback, bot, session, ss.answer_prompt(state.id))
+        return
+    if data.act != InputAct.SEND or state.step != 2:
+        await _show_ticket(
+            callback, bot, session, services, member, ticket_id, fa.STAFF_STALE_TOAST
+        )
+        return
+    outcome = await services.support.answer(session, member, ticket_id, state.data.get("text", ""))
+    current = await services.inputs.owned(session, member.user_id, state.id)
+    if current is not None and not isinstance(outcome, support_service.Closed):
+        await services.inputs.remove(session, current)
+    await session.commit()
+    if isinstance(outcome, support_service.Sent):
+        await callback.answer()
+        await protected.show(callback, bot, session, cs.done(fa.TICKET_ANSWER_SENT))
+        view = await services.support.staff_view(session, member, ticket_id)
+        if view is not None:
+            rendered = ss.staff_ticket(view, member)
+            await protected.send(bot, session, callback.from_user.id, *rendered)
+    elif isinstance(outcome, support_service.Closed):
+        await _show_ticket(
+            callback, bot, session, services, member, ticket_id, fa.TICKET_CLOSED_STAFF_TOAST
+        )
+    else:
+        await callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+
+
+async def _show_ticket(
+    callback: CallbackQuery,
+    bot: Bot,
+    session: AsyncSession,
+    services: AppServices,
+    member: StaffMember,
+    ticket_id: int,
+    toast: str | None = None,
+) -> None:
+    view = await services.support.staff_view(session, member, ticket_id)
+    await callback.answer(toast)
+    if view is None:
+        await protected.show(callback, bot, session, await home_screen(session, member, services))
+        return
+    await protected.show(callback, bot, session, ss.staff_ticket(view, member))
+
+
+SLICE4_TEXT: dict[str, TextHandler] = {
+    inputs.AGREEMENT: _agreement_text,
+    inputs.PAYMENT: _payment_text,
+    inputs.DELIVERY: _delivery_text,
+    inputs.TICKET_ANSWER: _ticket_answer_text,
+}
+SLICE4_BUTTONS: dict[str, ButtonHandler] = {
+    inputs.AGREEMENT: _agreement_button,
+    inputs.PAYMENT: _payment_button,
+    inputs.DELIVERY: _delivery_button,
+    inputs.TICKET_ANSWER: _ticket_answer_button,
+}
 
 
 def build_router() -> Router:

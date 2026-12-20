@@ -80,7 +80,12 @@ async def test_detail_of_own_request(
     assert f"\n<code>{request.tracking_code}</code>\n" in text
     assert "وضعیت: " + fa.STATUS_PENDING_REVIEW in text
     assert "مدارک: ۱ فایل" in text
-    assert set(buttons(screen(tg).reply_markup)) == {fa.BTN_BACK, fa.BTN_MAIN_MENU}
+    # Before an offer is accepted, the customer may cancel (slice 4, م۱۶).
+    assert set(buttons(screen(tg).reply_markup)) == {
+        fa.BTN_CANCEL_SUBMITTED,
+        fa.BTN_BACK,
+        fa.BTN_MAIN_MENU,
+    }
 
 
 async def test_empty_list_and_unfinished_draft(tg: FakeTelegram, make_service: MakeService) -> None:

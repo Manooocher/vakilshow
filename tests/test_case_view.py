@@ -49,6 +49,7 @@ async def test_staff_home_shows_counts_and_the_owner_sees_the_telegram_line(
     assert "آخرین ارتباط موفق ربات" not in text
     assert labels(tg.last_screen().reply_markup) == [
         fa.BTN_STAFF_QUEUE,
+        fa.BTN_STAFF_SUPPORT.format(n="۰"),
         fa.BTN_STAFF_SEARCH,
         fa.BTN_MAIN_MENU,
     ]

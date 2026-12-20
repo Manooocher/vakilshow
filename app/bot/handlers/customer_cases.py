@@ -137,15 +137,20 @@ async def on_contact(
         # Only the person's own number, shared with the button, is accepted.
         await message.answer(fa.PHONE_NOT_OWN)
         return
-    saved = await services.customer_cases.save_phone(session, db_user.id, contact.phone_number)
-    await _after_phone(message, fa.PHONE_SAVED if saved else fa.PHONE_DECLINED)
+    outcome = await services.customer_cases.save_phone(session, db_user.id, contact.phone_number)
+    replies = {
+        "saved": fa.PHONE_SAVED,
+        "already": fa.PHONE_ALREADY_SAVED,
+        "not_asked": fa.PHONE_NOT_ASKED,
+    }
+    await _after_phone(message, replies[outcome])
 
 
 async def on_no_phone(
     message: Message, session: AsyncSession, db_user: User, services: AppServices
 ) -> None:
-    await services.customer_cases.decline_phone(session, db_user.id)
-    await _after_phone(message, fa.PHONE_DECLINED)
+    declined = await services.customer_cases.decline_phone(session, db_user.id)
+    await _after_phone(message, fa.PHONE_DECLINED if declined else fa.PHONE_NOT_ASKED)
 
 
 def build_router() -> Router:
