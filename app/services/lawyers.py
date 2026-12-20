@@ -15,11 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logging import log_event
 from app.models import (
+    FOLDED_FORBIDDEN_PHRASE,
     FORBIDDEN_SERVICE_PHRASE,
     LegalService,
     Provider,
     ProviderLicence,
     StaffMember,
+    fold_phrase,
 )
 from app.persian import tehran_today
 from app.repositories import legal_services as services_repo
@@ -36,7 +38,7 @@ FORBIDDEN_TITLE = "forbidden_title"
 
 
 def has_forbidden_phrase(*texts: str) -> bool:
-    return any(FORBIDDEN_SERVICE_PHRASE in text for text in texts)
+    return any(FOLDED_FORBIDDEN_PHRASE in fold_phrase(text) for text in texts)
 
 
 def licence_state(licence: ProviderLicence | None, today: date) -> str:

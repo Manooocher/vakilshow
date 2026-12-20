@@ -207,6 +207,24 @@ class ProviderLicence(Base):
 
 # AC-26: a fixed «petition drafting» service is not offered in release 1.
 FORBIDDEN_SERVICE_PHRASE = "تنظیم دادخواست"
+# The ban compares a folded form, so ZWNJ, Arabic letters or odd spaces do not slip past it:
+# Arabic yeh, kaf and alef maksura become Persian; spaces, ZWNJ/ZWJ, NBSP, direction marks
+# and tatweel are removed. Mirrored in the CHECK (migration 0004) through translate().
+PHRASE_FOLD_FROM = "يكى"
+PHRASE_FOLD_TO = "یکی"
+PHRASE_STRIP = " \t\n\r\u00a0\u200b\u200c\u200d\u200e\u200f\u2009\u202f\ufeff\u0640"
+FOLDED_FORBIDDEN_PHRASE = "تنظیمدادخواست"
+
+
+def fold_phrase(text: str) -> str:
+    return text.translate(str.maketrans(PHRASE_FOLD_FROM, PHRASE_FOLD_TO, PHRASE_STRIP))
+
+
+def _no_petition_sql(column: str) -> str:
+    return (
+        f"position('{FOLDED_FORBIDDEN_PHRASE}' in "
+        f"translate({column}, '{PHRASE_FOLD_FROM}{PHRASE_STRIP}', '{PHRASE_FOLD_TO}')) = 0"
+    )
 
 
 class LegalService(Base):
@@ -218,8 +236,7 @@ class LegalService(Base):
     __table_args__ = (
         CheckConstraint("NOT is_active OR provider_id IS NOT NULL", name="active_has_provider"),
         CheckConstraint(
-            f"title NOT LIKE '%{FORBIDDEN_SERVICE_PHRASE}%' "
-            f"AND description NOT LIKE '%{FORBIDDEN_SERVICE_PHRASE}%'",
+            f"{_no_petition_sql('title')} AND {_no_petition_sql('description')}",
             name="no_petition_drafting",
         ),
     )
