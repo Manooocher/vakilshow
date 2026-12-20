@@ -1,4 +1,4 @@
-"""Tables of slices 1-2. The full release 1 model is in docs/decisions.md (ERD).
+"""Tables of slices 1-3. The full release 1 model is in docs/decisions.md (ERD).
 
 Columns ending in _enc hold AES-256-GCM blobs from app.crypto, never plain text.
 """
@@ -12,6 +12,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -19,7 +20,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 NAMING = {
@@ -124,13 +127,49 @@ class ServiceHeartbeat(Base):
     last_telegram_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+STAFF_ROLES = ("OWNER", "ADMIN", "OPERATOR", "CONTENT_EDITOR")
+INVITABLE_ROLES = ("ADMIN", "OPERATOR", "CONTENT_EDITOR")
+
+
+class StaffMember(Base):
+    """A member of the office in the staff panel. The OWNER comes from OWNER_TELEGRAM_ID;
+    everyone else joins through a one-time invite link."""
+
+    __tablename__ = "staff_members"
+    __table_args__ = (
+        CheckConstraint("role IN ('OWNER', 'ADMIN', 'OPERATOR', 'CONTENT_EDITOR')", name="role"),
+        # At most one active OWNER.
+        Index(
+            "uq_staff_members_active_owner",
+            "role",
+            unique=True,
+            postgresql_where=text("role = 'OWNER' AND is_active"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
+    created_at: Mapped[datetime] = _now()
+    deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Provider(Base):
-    """A lawyer who provides a service. Linked to a staff member in slice 3."""
+    """A lawyer who provides a service: an ADMIN staff member once linked."""
 
     __tablename__ = "providers"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    staff_member_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), unique=True
+    )
     is_sample: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = _now()
 
@@ -139,11 +178,16 @@ LICENCE_STATUSES = ("pending", "verified", "revoked")
 
 
 class ProviderLicence(Base):
-    """A provider's licence. Only an OWNER marks it verified (enforced from slice 3)."""
+    """A provider's licence. Only an active OWNER marks it verified (service layer and the
+    trigger provider_licences_verifier in migration 0003)."""
 
     __tablename__ = "provider_licences"
     __table_args__ = (
         CheckConstraint("status IN ('pending', 'verified', 'revoked')", name="status"),
+        CheckConstraint(
+            "status <> 'verified' OR (verified_by IS NOT NULL AND verified_at IS NOT NULL)",
+            name="verified_has_verifier",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -154,19 +198,30 @@ class ProviderLicence(Base):
     issuing_body: Mapped[str] = mapped_column(String(128), nullable=False)
     valid_until: Mapped[date] = mapped_column(Date, nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
-    # Becomes a foreign key to staff_members in slice 3.
-    verified_by: Mapped[int | None] = mapped_column(BigInteger)
+    verified_by: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now()
 
 
+# AC-26: a fixed «petition drafting» service is not offered in release 1.
+FORBIDDEN_SERVICE_PHRASE = "تنظیم دادخواست"
+
+
 class LegalService(Base):
     """A legal service in the catalogue. Accepts requests only while open (see
-    app.services.legal_services.is_open)."""
+    app.services.legal_services.is_open). Activation needs a lawyer with a verified licence:
+    the trigger services_activation_gate (migration 0003) refuses it otherwise (AC-26)."""
 
     __tablename__ = "services"
     __table_args__ = (
         CheckConstraint("NOT is_active OR provider_id IS NOT NULL", name="active_has_provider"),
+        CheckConstraint(
+            f"title NOT LIKE '%{FORBIDDEN_SERVICE_PHRASE}%' "
+            f"AND description NOT LIKE '%{FORBIDDEN_SERVICE_PHRASE}%'",
+            name="no_petition_drafting",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -265,6 +320,10 @@ class RequestStatusEvent(Base):
     from_status: Mapped[str | None] = mapped_column(String(32))
     to_status: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
+    reason_code: Mapped[str | None] = mapped_column(String(32))
     reason_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     idempotency_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     created_at: Mapped[datetime] = _now()
@@ -277,7 +336,8 @@ class Attachment(Base):
     """An uploaded document. The file on disk and its original name are encrypted.
 
     It belongs to a draft until submission and to the request afterwards: exactly one of
-    draft_id and request_id is set.
+    draft_id and request_id is set. Files sent in answer to an office question also carry
+    information_request_id.
     """
 
     __tablename__ = "attachments"
@@ -301,6 +361,9 @@ class Attachment(Base):
     )
     request_id: Mapped[int | None] = mapped_column(
         ForeignKey("service_requests.id", ondelete="RESTRICT"), index=True
+    )
+    information_request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("information_requests.id", ondelete="RESTRICT"), index=True
     )
     owner_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -328,3 +391,232 @@ class ConsentRecord(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     accepted_at: Mapped[datetime] = _now()
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class StaffInvite(Base):
+    """A one-time invite link. Only the SHA-256 of the token is stored."""
+
+    __tablename__ = "staff_invites"
+    __table_args__ = (
+        CheckConstraint("role IN ('ADMIN', 'OPERATOR', 'CONTENT_EDITOR')", name="role"),
+        CheckConstraint("provider_id IS NULL OR role = 'ADMIN'", name="lawyer_is_admin"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    token_sha256: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider_id: Mapped[int | None] = mapped_column(ForeignKey("providers.id", ondelete="RESTRICT"))
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = _now()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+
+
+INPUT_KINDS = ("question", "quote", "search", "answer", "phone")
+
+
+class PendingInput(Base):
+    """What the next typed text (or contact) of a person is for, outside the request form.
+
+    One per user. Like form drafts, it takes input only while is_focused; any other button or
+    command clears the flag. data_enc holds what was typed so far.
+    """
+
+    __tablename__ = "pending_inputs"
+    __table_args__ = (
+        CheckConstraint("kind IN ('question', 'quote', 'search', 'answer', 'phone')", name="kind"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(BigInteger)
+    step: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    data_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    is_focused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    updated_at: Mapped[datetime] = _now()
+
+
+class InformationRequest(Base):
+    """A question from the office and the customer's answer. One open question per request."""
+
+    __tablename__ = "information_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'answered', 'cancelled')", name="status"),
+        Index(
+            "uq_information_requests_open",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    asked_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    question_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open")
+    answer_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    asked_at: Mapped[datetime] = _now()
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+QUOTE_STATUSES = ("sent", "accepted", "rejected", "expired", "withdrawn")
+
+
+class Quote(Base):
+    """A fee offer from the service's lawyer. Amount in toman. One open offer per request."""
+
+    __tablename__ = "quotes"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('sent', 'accepted', 'rejected', 'expired', 'withdrawn')", name="status"
+        ),
+        CheckConstraint("amount > 0", name="amount_positive"),
+        Index(
+            "uq_quotes_open",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status = 'sent'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="IRT")
+    scope_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="sent")
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = _now()
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ContactDetail(Base):
+    """A phone number the customer chose to share after accepting a quote, with consent."""
+
+    __tablename__ = "contact_details"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    consent_record_id: Mapped[int] = mapped_column(
+        ForeignKey("consent_records.id", ondelete="RESTRICT"), nullable=False
+    )
+    phone_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = _now()
+
+
+NOTIFICATION_STATUSES = ("pending", "sent", "failed", "undeliverable")
+
+
+class Notification(Base):
+    """Outbox. Written in the transaction of the change it announces; a worker sends it.
+
+    No free text: the template renders from the ids in params at send time.
+    """
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'sent', 'failed', 'undeliverable')", name="status"),
+        Index(
+            "ix_notifications_due",
+            "next_attempt_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    recipient_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), index=True
+    )
+    template_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    params: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    next_attempt_at: Mapped[datetime] = _now()
+    last_error: Mapped[str | None] = mapped_column(String(64))
+    idempotency_key: Mapped[str] = mapped_column(String(96), unique=True, nullable=False)
+    created_at: Mapped[datetime] = _now()
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DocumentAccessLog(Base):
+    """Append-only: every time a staff member asks to see a document, and the result."""
+
+    __tablename__ = "document_access_logs"
+    __table_args__ = (CheckConstraint("result IN ('sent', 'denied', 'failed')", name="result"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    attachment_id: Mapped[int] = mapped_column(
+        ForeignKey("attachments.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    staff_id: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    action: Mapped[str] = mapped_column(String(16), nullable=False, server_default="view")
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    occurred_at: Mapped[datetime] = _now()
+
+
+class PendingMessageDeletion(Base):
+    """A protected message with case data, to be deleted 24 hours after it was sent."""
+
+    __tablename__ = "pending_message_deletions"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "message_id"),
+        Index(
+            "ix_pending_message_deletions_due",
+            "delete_due_at",
+            postgresql_where=text("done_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    delete_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[str | None] = mapped_column(String(16))
+
+
+class AuditLog(Base):
+    """Append-only record of OWNER actions and staff changes. Ids only, no content."""
+
+    __tablename__ = "audit_logs"
+    __table_args__ = (CheckConstraint("actor_type IN ('staff', 'system')", name="actor_type"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
+    action: Mapped[str] = mapped_column(String(48), nullable=False)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(BigInteger)
+    details: Mapped[dict[str, int | str]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    created_at: Mapped[datetime] = _now()
