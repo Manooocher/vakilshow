@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | AC-01 | مالکیت BotFather و کنترل امن توکن | P0 | بررسی مالک | NOT_TESTED | — |
 | AC-02 | منوی اصلی و همهٔ دکمه‌ها کار کنند | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱، ۲ و ۳) | BLOCKED (توکن واقعی در `.env` نیست) |
+| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ تا ۴) | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-04 | مدیر غیرمجاز، callback جعلی و دسترسی خارج از پرونده مسدود | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-05 | فایل رایگان فقط از مسیر مجاز و با فایل معتبر | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-06 | فایل پولی بدون پرداخت تأییدشده تحویل نشود | P0 | — | OUT_OF_SCOPE | — |
@@ -17,7 +17,7 @@
 | AC-09 | ثبت درخواست خدمت مجاز با کد پیگیری یکتا | P0 | ۲ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-10 | مدیر مجاز اطلاعات و مدارک پروندهٔ تخصیص‌یافته را با کنترل دسترسی ببیند | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-11 | صدور پیشنهاد قیمت و درخواست اطلاعات با نقش مجاز | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-12 | هر انتقال، رویداد و اعلان قابل retry بسازد | P1 | ۴ | NOT_TESTED | — |
+| AC-12 | هر انتقال، رویداد و اعلان قابل retry بسازد | P1 | ۴ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-13 | جداسازی سفارش‌ها و فایل‌های کاربران؛ رد دسترسی متقاطع | P0 | ۲ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-14 | مدیریت خدمات املاک | P1 | — | OUT_OF_SCOPE | — |
 | AC-15 | معرفی نمایشگاه خودرو | P2 | — | OUT_OF_SCOPE | — |
@@ -193,3 +193,46 @@
 | ۱۱ | با درخواست دومی از مراجع: مراجع ربات را Stop کند و وکیل یک پرسش بفرستد | پس از چند ثانیه، پرونده «هشدار: ۱ پیام به مراجع نرسید…» و صفحهٔ اول کارکنان «پیام‌هایی که به مراجع نرسید: ۱» نشان می‌دهند | — |
 | ۱۲ | مالک: «کارکنان» → وکیل → «غیرفعال کردن» → تأیید | «دسترسی برداشته شد.»؛ خدمت غیرفعال می‌شود؛ `/staff` وکیل دیگر کار نمی‌کند. (برای کار دوباره، دعوت تازه لازم است) | AC-04، AC-26 |
 | ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ پرسش، پاسخ، مبلغ، دامنه یا تلفنی | — |
+
+## مدرک برش ۴
+
+همان محیط برش ۳. اپراتور ۹۰۰۰۱۰ و ویرایشگر محتوا ۹۰۰۰۱۱. اعلان‌ها با اجرای واقعی worker (`run_once`) فرستاده می‌شوند. هر انتقال از راه دکمه‌های واقعی تلگرام ساختگی انجام می‌شود، نه با فراخوانی مستقیم service.
+
+| AC | تست‌ها |
+|---|---|
+| AC-12 | `tests/test_fulfilment.py`: `test_full_path_each_step_has_its_event_and_notice` (پذیرش → قرارداد با پرداخت پیش از شروع → پرداخت → نتیجه با دو فایل → بستن؛ برای هر گام رویداد `request_status_events` با وضعیت قبل و بعد، یک ردیف `notifications` با همان `request_id` که worker می‌فرستد و `sent` می‌شود، و متن دقیق اعلان؛ مرجع پرداخت و یادداشت نتیجه رمزشده؛ فایل‌های نتیجه پس از فرستادن `accepted` و مال مراجع؛ «دریافت نتیجه» یادداشت و دو فایل را بدون `protect_content` می‌فرستد)، `test_agreement_without_payment_first_starts_the_work`، `test_a_failed_result_notice_is_retried` (خطای شبکه → `pending` با ۱ تلاش و تلاش بعدی ۳۰ ثانیه بعد → `sent` با ۲ تلاش)، `test_stop_with_a_reason_from_each_open_state` (سه وضعیت، هر کدام با دلیل در `reason_code`، کلیک دوبار یک رویداد، سه اعلان، دلیل در «درخواست‌های من»، توقف دوباره ممکن نیست)، `test_customer_cancels_before_acceptance_and_not_after` (پیشنهاد باز `withdrawn`، رویداد با کلید `cancel:{rid}`، اعلان به وکیل، بعد از پذیرش رد)، `test_cancel_closes_an_open_question`، `test_result_needs_a_note_files_wait_and_are_capped` (فایل‌ها تا فرستادن `pending`، سقف ۵، یادداشت لازم، کلیک دوبار یک رویداد و یک اعلان)، `test_only_the_lawyer_delivers_and_closes_the_owner_may_stop`، `test_agreement_date_must_be_real_not_future_not_before_submission`، `test_payment_reference_length_and_rewrite`، `test_a_missing_result_file_is_reported_and_the_rest_sent`؛ تیکت: `tests/test_support.py`: `test_new_ticket_steps_encryption_and_staff_notice`، `test_staff_answer_reaches_the_customer_and_customer_replies` (پاسخ کارکنان → `SUPPORT_REPLY_NOTICE`، پیام مراجع → `TICKET_CUSTOMER_REPLIED_STAFF`)، `test_closing_by_staff_tells_the_customer_and_blocks_new_messages`، `test_who_sees_which_ticket_and_referral_to_the_lawyer` (`TICKET_REFERRED_STAFF`)؛ اعلان‌های مالک: `tests/test_slice4_extras.py`: `test_licence_reminders_at_30_and_7_days_once_each`، `test_no_reminder_after_a_renewal_is_verified`، `test_owner_told_after_an_outage` (۵ دقیقه هیچ، ۲ ساعت بدون خط گم‌شدن، ۲۱ ساعت با آن) |
+| AC-04 (دادهٔ برش ۴) | `tests/test_fulfilment.py`: `test_another_persons_request_cannot_be_cancelled_or_its_result_fetched` (کاربر B نتیجه و لغو درخواست A را با شناسه می‌خواهد: «پیدا نشد»، هیچ فایل و یادداشتی، وضعیت بی‌تغییر)؛ `tests/test_support.py`: `test_another_persons_ticket_is_not_found` (چهار دکمهٔ `tk:` جعلی)، `test_request_category_lists_only_own_requests` (دکمهٔ `in:` جعلی با شناسهٔ درخواست B)، `test_who_sees_which_ticket_and_referral_to_the_lawyer` (وکیل و ویرایشگر تیکتِ ارجاع‌نشده را نمی‌بینند؛ وکیل پس از ارجاع فقط همان را)، `test_staff_answer_reaches_the_customer_and_customer_replies` (تیکت protected، ردیف حذف ۲۴ساعته، دیدن فایل در `document_access_logs`)؛ `tests/test_fulfilment.py`: `test_only_the_lawyer_delivers_and_closes_the_owner_may_stop`؛ `tests/test_staff_access.py` و `tests/test_licence_gate.py` برای F8 و F6 |
+| AC-03 | `tests/test_slice4_extras.py`: `test_every_slice4_screen_has_a_way_out_and_menu_closes_inputs` (ده صفحهٔ کارکنان و هفت صفحهٔ مراجع و مرحلهٔ نوشتن تیکت؛ `/menu` همیشه منوی اصلی و هیچ ورودی متمرکز نمی‌ماند)؛ `tests/test_navigation.py` با دکمهٔ «پشتیبانی» |
+
+مدرک‌های دیگر این برش: `tests/test_slice4_extras.py`: `test_answer_files_stay_hidden_until_the_answer_is_sent` (F2)، `test_accepting_an_offer_keeps_a_half_written_answer` (F16)، `test_phone_replies_without_a_question_or_for_a_known_number` (F14)، `test_add_licence_from_the_cli` (F7؛ تاریخ گذشته و ارائه‌دهندهٔ ناموجود رد)، `test_slice4_callback_data_fits_at_its_largest`؛ `tests/test_licence_gate.py`: `test_a_verified_licence_keeps_its_facts` (F6)؛ `tests/test_support.py`: `test_open_ticket_and_message_limits`، `test_customer_closes_own_ticket`، `test_take_and_search_by_ticket_code`، `test_changing_the_category_many_times_keeps_one_draft` (ENG-46: بدون اصلاح، اجرای ششم خطا می‌داد).
+
+| تاریخ | فرمان | نتیجه |
+|---|---|---|
+| ۱۴۰۵/۰۹/۲۹ (2026-12-20) | `make check` پیش از بازبینی | exit 0؛ `107 files already formatted`؛ ruff `All checks passed!`؛ mypy strict `Success: no issues found in 104 source files`؛ `347 passed in 46.77s` |
+| ۱۴۰۵/۰۹/۲۹ | `docker compose --profile test run --rm test sh -c 'alembic downgrade base && alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic current'` | exit 0؛ `0005 (head)`. `tests/test_migrations.py` همین رفت‌وبرگشت را در `make check` هم انجام می‌دهد |
+| ۱۴۰۵/۰۹/۲۹ | `make migrate`، سپس `docker compose run --rm migrate alembic current` | exit 0؛ `0005 (head)` |
+| ۱۴۰۵/۰۹/۲۹ | `python -m app.cli add-licence --provider-id 1 --licence-number 7777 --issuer … --valid-until 1407/09/30` | `added licence id=3 (pending: verify it in /staff)` |
+| ۱۴۰۵/۰۹/۲۹ | همان با `--provider-id 999` | exit 2؛ `rejected: no provider with id 999` |
+| ۱۴۰۵/۰۹/۲۹ | همان با `--valid-until 1400/01/01` | پیش از اصلاح پذیرفته شد (`licence id=4`، پروانهٔ `pending` منقضی که تأییدشدنی نیست؛ در DB توسعه مانده). پس از `5f2fed4` رد می‌شود؛ آزمون `test_add_licence_from_the_cli` |
+| ۱۴۰۵/۰۹/۲۹ | `docker compose run --rm bot python -m app.cli check-config` | exit 1؛ همان ۷ مورد برش ۳ (TODO_OWNER در پنج متن، ۲ فایل نمونه، رمز DB توسعه) |
+
+### آزمون دستی برش ۴ در تلگرام (به‌عهدهٔ مالک)
+
+پیش‌نیاز: پیش‌نیاز برش ۳ تا گام ۱۰ (درخواستی که مراجع پیشنهادش را پذیرفته). برای پشتیبانی، ترجیحاً حساب سومی با نقش اپراتور (از «کارکنان» → دعوت اپراتور).
+
+| # | گام | نتیجهٔ مورد انتظار | AC |
+|---|---|---|---|
+| ۱ | وکیل پرونده را باز می‌کند → «ثبت قرارداد» → «امروز» → «بله، پرداخت پیش از شروع لازم است» → «ثبت قرارداد» | پرونده «منتظر پرداخت»؛ مراجع پیام تازهٔ «قرارداد ثبت شد» با گام پرداخت می‌گیرد | AC-12 |
+| ۲ | وکیل «ثبت دریافت هزینه» → شمارهٔ مرجع → «ثبت دریافت» | پرونده «در حال انجام»؛ مراجع «دریافت هزینه ثبت شد» | AC-12 |
+| ۳ | وکیل «فرستادن نتیجه» → یادداشت → یک PDF → «مرور و فرستادن» → «فرستادن به مراجع» | مراجع پیام تازه با یادداشت و دکمهٔ «دریافت فایل‌های نتیجه»؛ فایل قابل بازارسال است | AC-12 |
+| ۴ | مراجع از «درخواست‌های من» همان درخواست → «دریافت نتیجه» | یادداشت و فایل دوباره می‌رسند | AC-12 |
+| ۵ | وکیل «بستن پرونده» → تأیید | مراجع «پرونده بسته شد»؛ در «درخواست‌های من» وضعیت «بسته شد» | AC-12 |
+| ۶ | با درخواست دیگر، پیش از پیشنهاد: مراجع «لغو درخواست» → تأیید | «درخواست لغو شد» با کد؛ وکیل اعلان لغو می‌گیرد؛ پرونده «مراجع لغو کرد» | AC-12 |
+| ۷ | با درخواست سوم پس از پذیرش: وکیل «توقف کار» → یک دلیل → تأیید | مراجع پیام توقف با همان دلیل و دکمهٔ پشتیبانی؛ دلیل در «درخواست‌های من» | AC-12 |
+| ۸ | مراجع «پشتیبانی» → «پیام تازه» → «دربارهٔ ربات» → متن → «ادامه» → «فرستادن به پشتیبانی» | کد `S-…` در پیام تازه؛ اپراتور (یا مالک اگر اپراتوری نیست) اعلان «تیکت تازه» می‌گیرد | AC-12 |
+| ۹ | اپراتور تیکت را باز می‌کند → «پاسخ» → متن → «فرستادن پاسخ» | تیکت protected است؛ مراجع پیام «پاسخ پشتیبانی» با متن پاسخ می‌گیرد | AC-12 |
+| ۱۰ | با حساب وکیل: تیکتی که به او ارجاع نشده را از جست‌وجو یا دکمهٔ قدیمی باز کنید | «پیدا نشد» | AC-04 |
+| ۱۱ | ربات را با `make down` بیش از ۱۰ دقیقه خاموش کنید و دوباره `make up` | مالک «ربات مدتی خاموش بود…» با دو زمان می‌گیرد | AC-12 |
+| ۱۲ | در هر صفحهٔ تازه `/menu` | منوی اصلی؛ نوشتن متن بعد از آن به ورودی قبلی نمی‌رود | AC-03 |
+| ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ یادداشت نتیجه، شمارهٔ مرجع، متن تیکت یا تلفنی |  — |
+
