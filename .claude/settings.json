@@ -1,0 +1,47 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "disableBypassPermissionsMode": "disable",
+    "allow": [
+      "Bash(make check *)",
+      "Bash(make test *)",
+      "Bash(make up *)",
+      "Bash(make down *)",
+      "Bash(make migrate *)",
+      "Bash(uv add *)",
+      "Bash(uv sync *)",
+      "Bash(uv run pytest *)",
+      "Bash(uv run ruff *)",
+      "Bash(uv run mypy *)",
+      "Bash(uv run alembic *)",
+      "Bash(docker compose ps *)",
+      "Bash(docker compose logs *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git switch *)",
+      "WebFetch(domain:core.telegram.org)",
+      "WebFetch(domain:docs.aiogram.dev)",
+      "WebFetch(domain:docs.sqlalchemy.org)",
+      "WebFetch(domain:www.postgresql.org)",
+      "WebFetch(domain:pypi.org)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git reset *)",
+      "Bash(git clean *)",
+      "Bash(docker volume *)",
+      "Bash(docker compose down -v *)",
+      "Bash(docker compose down --volumes *)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(secrets/**)",
+      "Edit(/docs/source/**)",
+      "Bash(printenv *)",
+      "Bash(docker compose config *)",
+      "Bash(docker inspect *)",
+      "Bash(ssh *)",
+      "Bash(scp *)"
+    ]
+  }
+}

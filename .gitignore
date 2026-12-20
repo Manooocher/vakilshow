@@ -1,0 +1,10 @@
+.env
+secrets/
+.claude/settings.local.json
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+data/
