@@ -249,6 +249,11 @@ async def add_contact(
     return (await session.scalars(stmt)).first() is not None
 
 
+# last_error of a notice that was not sent because what it announced is gone (an offer
+# withdrawn, a question closed by a cancel). It did not fail to reach anyone.
+OBSOLETE = "obsolete"
+
+
 async def undelivered(session: AsyncSession, request_id: int) -> int:
     """Messages to the customer of this request that did not arrive (not those to staff)."""
     stmt = (
@@ -259,6 +264,7 @@ async def undelivered(session: AsyncSession, request_id: int) -> int:
             Notification.request_id == request_id,
             Notification.recipient_user_id == ServiceRequest.user_id,
             Notification.status.in_(["failed", "undeliverable"]),
+            Notification.last_error.is_distinct_from(OBSOLETE),
         )
     )
     return int((await session.scalar(stmt)) or 0)
@@ -272,6 +278,7 @@ async def undelivered_total(session: AsyncSession, service_ids: Collection[int] 
         .where(
             Notification.recipient_user_id == ServiceRequest.user_id,
             Notification.status.in_(["failed", "undeliverable"]),
+            Notification.last_error.is_distinct_from(OBSOLETE),
         )
     )
     return int((await session.scalar(_scoped(stmt, service_ids))) or 0)

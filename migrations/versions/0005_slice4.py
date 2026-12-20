@@ -285,7 +285,19 @@ def downgrade() -> None:
     )
     op.execute("DELETE FROM attachments WHERE ticket_id IS NOT NULL")
     op.execute("UPDATE attachments SET status = 'quarantine' WHERE status = 'pending'")
+    # Result files would otherwise turn into the customer's own documents on the request.
+    op.execute("UPDATE attachments SET status = 'quarantine' WHERE delivery_id IS NOT NULL")
     op.execute("UPDATE attachments SET delivery_id = NULL")
+    # Slice 3 code does not know the slice 4 templates and would retry them without end
+    # (verifier slice 4, F-12).
+    op.execute(
+        "UPDATE notifications SET status = 'failed', last_error = 'downgraded'"
+        " WHERE status = 'pending' AND template_key IN ("
+        "'agreement_recorded', 'payment_recorded', 'result_delivered', 'request_closed',"
+        " 'office_stopped', 'request_cancelled_staff', 'ticket_new',"
+        " 'ticket_customer_replied', 'ticket_referred', 'support_reply', 'support_closed',"
+        " 'licence_expiring', 'bot_was_down')"
+    )
     op.drop_constraint(op.f("ck_attachments_status"), "attachments")
     op.create_check_constraint(
         op.f("ck_attachments_ck_attachments_status"),

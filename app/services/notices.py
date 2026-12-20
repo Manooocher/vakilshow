@@ -70,6 +70,20 @@ class Content:
     until: datetime | None = None
 
 
+async def obsolete(session: AsyncSession, notification: Notification) -> bool:
+    """An offer or a question that was withdrawn before the worker sent its notice (the
+    person cancelled the request): sending it would invite an answer that cannot be given
+    (verifier slice 4, F-2)."""
+    params = notification.params
+    if notification.template_key == "quote_offer":
+        offer = await repo.quote(session, int(params.get("quote_id", 0)))
+        return offer is not None and offer.status != "sent"
+    if notification.template_key == "info_requested":
+        info = await repo.question(session, int(params.get("info_id", 0)))
+        return info is not None and info.status != "open"
+    return False
+
+
 async def content(
     session: AsyncSession, cipher: Cipher, notification: Notification
 ) -> Content | None:

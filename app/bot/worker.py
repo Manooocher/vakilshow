@@ -110,6 +110,10 @@ async def _deliver_one(
         return False
     await _retarget_staff_notice(session, notification)
     recipient = await session.get(User, notification.recipient_user_id)
+    if await notices.obsolete(session, notification):
+        await session.commit()
+        await _finish(session, notification_id, "failed", cases_repo.OBSOLETE)
+        return False
     content = await notices.content(session, cipher, notification)
     await session.commit()
     if recipient is None or content is None:
