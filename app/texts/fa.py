@@ -741,3 +741,352 @@ STATUS_CANCELLED = "لغو شد"
 STATUS_QUOTE_REJECTED = "پیشنهاد را نپذیرفتید"
 STATUS_QUOTE_EXPIRED = "مهلت پیشنهاد گذشت"
 STATUS_CANCELLED_BY_OFFICE = "دفتر کار را متوقف کرد"
+
+
+# Slice 4: agreement, payment, result, close and stop, customer cancel, support, owner notices
+# (flows.md, برش ۴)
+AGREEMENT_DATE_PROMPT = (
+    "ثبت قرارداد\n"
+    "\n"
+    "قرارداد در چه تاریخی امضا شد؟ یکی از دکمه\u200cها را بزنید یا تاریخ را به شکل ۱۴۰۵/۰۹/۲۹ بفرستید."
+)
+BTN_TODAY = "امروز"
+BTN_YESTERDAY = "دیروز"
+AGREEMENT_DATE_INVALID = "این تاریخ پذیرفته نشد. تاریخ را به شکل ۱۴۰۵/۰۹/۲۹ بفرستید؛ نه در آینده و نه پیش از ثبت درخواست."
+AGREEMENT_PAYMENT_PROMPT = (
+    "ثبت قرارداد\nتاریخ امضا: {date}\n\nطبق قرارداد، پرداخت پیش از شروع کار لازم است؟"
+)
+BTN_PAYMENT_FIRST = "بله، اول پرداخت"
+BTN_NO_PAYMENT_FIRST = "نه، کار شروع می\u200cشود"
+AGREEMENT_CONFIRM = (
+    "ثبت قرارداد را تأیید می\u200cکنید؟\n"
+    "\n"
+    "تاریخ امضا: {date}\n"
+    "وضعیت بعدی: {status}\n"
+    "\n"
+    "مراجع از این تغییر باخبر می\u200cشود."
+)
+BTN_CONFIRM_AGREEMENT = "ثبت قرارداد"
+AGREEMENT_DONE_STAFF = "قرارداد ثبت شد."
+PAYMENT_REFERENCE_PROMPT = (
+    "ثبت دریافت هزینه\n"
+    "\n"
+    "شمارهٔ مرجع دریافت را بفرستید؛ مثلاً شمارهٔ پیگیری بانکی یا شمارهٔ سند دفتر مالی.\n"
+    "فقط وقتی ثبت کنید که دریافت را در حساب یا دفتر مالی دیده\u200cاید. عکس رسید به\u200cتنهایی کافی نیست."
+)
+PAYMENT_REFERENCE_INVALID = (
+    "این شماره پذیرفته نشد. شمارهٔ مرجع باید ۳ تا ۶۴ نویسه باشد. دوباره بفرستید."
+)
+PAYMENT_CONFIRM = (
+    "دریافت هزینه ثبت شود؟\n"
+    "\n"
+    "شمارهٔ مرجع: {reference}\n"
+    "\n"
+    "پس از ثبت، وضعیت درخواست «در حال انجام» می\u200cشود و مراجع باخبر می\u200cشود."
+)
+BTN_CONFIRM_PAYMENT = "ثبت دریافت"
+PAYMENT_DONE_STAFF = "دریافت هزینه ثبت شد."
+DELIVERY_PROMPT = (
+    "فرستادن نتیجه\n"
+    "\n"
+    "یادداشت نتیجه را بنویسید و فایل\u200cهای نتیجه را بفرستید (PDF، JPEG یا PNG؛ حداکثر ۵ فایل).\n"
+    "مراجع همین یادداشت و فایل\u200cها را می\u200cگیرد."
+)
+DELIVERY_CURRENT = "یادداشت تا اینجا:\n{note}\n\nفایل\u200cهای نتیجه: {files}"
+DELIVERY_NOTE_SAVED = "یادداشت ذخیره شد."
+DELIVERY_FILE_RECEIVED = "فایل نتیجه دریافت شد."
+DELIVERY_FILE_LIMIT = "این فایل ذخیره نشد. نتیجه حداکثر ۵ فایل دارد."
+DELIVERY_NOTE_NEEDED_TOAST = "اول یادداشت نتیجه را بنویسید."
+BTN_REVIEW_DELIVERY = "مرور و فرستادن"
+DELIVERY_CONFIRM = (
+    "این نتیجه برای مراجع فرستاده شود؟\n"
+    "\n"
+    "یادداشت:\n"
+    "{note}\n"
+    "\n"
+    "فایل\u200cها: {files}\n"
+    "\n"
+    "پس از فرستادن، نتیجه پس گرفته نمی\u200cشود."
+)
+BTN_SEND_DELIVERY = "فرستادن نتیجه به مراجع"
+DELIVERY_DONE_STAFF = "نتیجه برای مراجع فرستاده شد."
+CLOSE_CONFIRM = (
+    "این پرونده بسته شود؟\n"
+    "\n"
+    "پس از بستن، کار دیگری روی آن ثبت نمی\u200cشود. مراجع باخبر می\u200cشود و نتیجه همچنان برایش در دسترس است."
+)
+BTN_CONFIRM_CLOSE = "بله، بستن"
+CLOSE_DONE_STAFF = "پرونده بسته شد."
+STOP_REASONS_PROMPT = "توقف کار\n\nدلیل را انتخاب کنید. همین دلیل به مراجع گفته می\u200cشود."
+STOP_REASON_NO_AGREEMENT = "قرارداد بسته نشد"
+STOP_REASON_NO_PAYMENT = "پرداخت طبق قرارداد انجام نشد"
+STOP_REASON_CUSTOMER_WITHDREW = "مراجع از ادامهٔ کار انصراف داد"
+STOP_REASON_OFFICE_UNABLE = "دفتر نمی\u200cتواند کار را ادامه دهد"
+STOP_CONFIRM = (
+    "کار روی این پرونده متوقف شود؟\n"
+    "\n"
+    "دلیل: {reason}\n"
+    "\n"
+    "این کار برگشت ندارد و مراجع باخبر می\u200cشود."
+)
+BTN_CONFIRM_STOP = "بله، کار متوقف شود"
+STOP_DONE_STAFF = "کار متوقف شد."
+BTN_CASE_AGREEMENT = "ثبت قرارداد"
+BTN_CASE_PAYMENT = "ثبت دریافت هزینه"
+BTN_CASE_DELIVER = "فرستادن نتیجه"
+BTN_CASE_CLOSE = "بستن پرونده"
+BTN_CASE_STOP = "توقف کار"
+CASE_AGREEMENT_SECTION = "قرارداد: امضا در {date}؛ پرداخت پیش از شروع: {payment_first}"
+CASE_PAYMENT_SECTION = "دریافت هزینه: ثبت در {date}؛ شمارهٔ مرجع: {reference}"
+CASE_DELIVERY_SECTION = "نتیجه: فرستاده در {date}؛ فایل\u200cها: {files}\nیادداشت نتیجه:\n{note}"
+CASE_STOP_REASON = "دلیل توقف کار: {reason}"
+CASE_CANCELLED_BY_CUSTOMER = "مراجع درخواست را لغو کرد."
+YES = "بله"
+NO = "نه"
+QUEUE_WORK = "در حال انجام یا نتیجه\u200cفرستاده ({n})"
+BTN_CANCEL_SUBMITTED = "لغو درخواست"
+CANCEL_REQUEST_CONFIRM = (
+    "این درخواست لغو شود؟\n"
+    "\n"
+    "دفتر دیگر روی آن کاری نمی\u200cکند و این کار برگشت ندارد. اگر پرسش یا پیشنهادی باز است، بسته می\u200cشود."
+)
+BTN_CONFIRM_CANCEL_REQUEST = "بله، لغو شود"
+REQUEST_CANCELLED = "درخواست لغو شد.\n\nکد پیگیری:\n<code>{code}</code>"
+CANCEL_NOT_POSSIBLE_TOAST = (
+    "این درخواست دیگر از اینجا لغو نمی\u200cشود. برای توقف کار از پشتیبانی پیام بفرستید."
+)
+REQUEST_CANCELLED_STAFF = "مراجع درخواست را لغو کرد.\n\nکد پیگیری:\n<code>{code}</code>"
+AGREEMENT_RECORDED_PAYMENT = (
+    "دفتر ثبت کرد که قرارداد امضا شده است.\n"
+    "\n"
+    "کد پیگیری:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "گام بعد پرداخت طبق همان قرارداد و بیرون از ربات است. ربات مبلغ یا شمارهٔ حساب نمی\u200cفرستد."
+)
+AGREEMENT_RECORDED_START = (
+    "دفتر ثبت کرد که قرارداد امضا شده و کار شروع شده است.\n\nکد پیگیری:\n<code>{code}</code>"
+)
+PAYMENT_RECORDED = (
+    "دفتر دریافت هزینه را ثبت کرد و کار شروع شده است.\n\nکد پیگیری:\n<code>{code}</code>"
+)
+RESULT_DELIVERED = (
+    "نتیجهٔ درخواست شما آماده است.\n\nکد پیگیری:\n<code>{code}</code>\n\nیادداشت وکیل:\n{note}"
+)
+BTN_GET_RESULT_FILES = "دریافت فایل\u200cهای نتیجه"
+BTN_GET_RESULT = "دریافت نتیجه"
+RESULT_AGAIN = (
+    "نتیجهٔ درخواست\n"
+    "\n"
+    "کد پیگیری:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "یادداشت وکیل:\n"
+    "{note}\n"
+    "\n"
+    "فایل\u200cها: {files}"
+)
+RESULT_FILE_CAPTION = "فایل نتیجهٔ {n}"
+RESULT_FILE_MISSING = "فایل نتیجهٔ {n} فرستاده نشد. از پشتیبانی پیام بفرستید تا دفتر دوباره بفرستد."
+REQUEST_CLOSED_NOTICE = (
+    "پرونده بسته شد.\n"
+    "\n"
+    "کد پیگیری:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "نتیجه همچنان از «درخواست\u200cهای من» در دسترس است."
+)
+OFFICE_STOPPED = (
+    "دفتر کار روی درخواست شما را متوقف کرد.\n"
+    "\n"
+    "کد پیگیری:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "دلیل: {reason}\n"
+    "\n"
+    "برای پرسش دربارهٔ آن از پشتیبانی پیام بفرستید."
+)
+DETAIL_STOP_REASON = "دلیل توقف کار: {reason}"
+STAFF_HOME_SUPPORT = (
+    "پنل کارکنان\n"
+    "نقش شما: {role}\n"
+    "\n"
+    "تیکت\u200cهای منتظر پاسخ: {open}\n"
+    "تیکت\u200cهایی که مسئولش شما هستید: {mine}"
+)
+BTN_STAFF_SUPPORT = "پشتیبانی ({n})"
+STAFF_SUPPORT = "پشتیبانی\n\nدسته\u200cای را انتخاب کنید."
+SUPPORT_QUEUE_OPEN = "منتظر پاسخ ({n})"
+SUPPORT_QUEUE_ANSWERED = "پاسخ داده\u200cشده ({n})"
+SUPPORT_QUEUE_MINE = "مسئولش من هستم ({n})"
+SUPPORT_QUEUE_CLOSED = "بسته\u200cشده\u200cها (۲۰ مورد آخر)"
+STAFF_TICKET_LIST = "{title}\n\nتیکتی را انتخاب کنید. حداکثر ۲۰ مورد نشان داده می\u200cشود."
+STAFF_TICKET_EMPTY = "{title}\n\nتیکتی در این دسته نیست."
+TICKET_BUTTON = "تیکت {code}، {date}"
+STAFF_TICKET = (
+    "تیکت\n"
+    "\n"
+    "کد تیکت:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "دسته: {category}\n"
+    "درخواست مرتبط: {request}\n"
+    "وضعیت: {status}\n"
+    "مسئول: {assignee}\n"
+    "شروع: {created}"
+)
+TICKET_MESSAGE_CUSTOMER = "مراجع، {date}:\n{text}"
+TICKET_MESSAGE_STAFF = "پشتیبانی ({role})، {date}:\n{text}"
+TICKET_FILES = "فایل\u200cهای پیوست: {n}"
+TICKET_NO_REQUEST = "ندارد"
+TICKET_NO_ASSIGNEE = "هنوز کسی"
+TICKET_ASSIGNEE_YOU = "شما"
+TICKET_FILE_CAPTION = (
+    "فایل {n} تیکت\n"
+    "\n"
+    "کد تیکت:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "این پیام ۲۴ ساعت بعد از این گفتگو پاک می\u200cشود."
+)
+BTN_TICKET_FILE = "فایل {n}"
+BTN_TICKET_REPLY = "پاسخ"
+BTN_TICKET_TAKE = "به عهده می\u200cگیرم"
+BTN_TICKET_REFER = "ارجاع به وکیل درخواست"
+BTN_TICKET_CLOSE = "بستن تیکت"
+BTN_TICKET_BACK = "بازگشت به پشتیبانی"
+TICKET_ANSWER_PROMPT = (
+    "پاسخ به تیکت\n"
+    "\n"
+    "متن پاسخ را بفرستید. مراجع همین متن را می\u200cبیند.\n"
+    "نظر حقوقی دربارهٔ پرونده را در پشتیبانی ندهید؛ اگر پرسش حقوقی است، تیکت را به وکیل درخواست ارجاع دهید."
+)
+TICKET_ANSWER_CONFIRM = "این پاسخ فرستاده شود؟\n\n{text}"
+BTN_SEND_TICKET_ANSWER = "فرستادن پاسخ"
+TICKET_ANSWER_SENT = "پاسخ فرستاده شد."
+TICKET_TAKEN_TOAST = "مسئول این تیکت شما هستید."
+TICKET_REFER_CONFIRM = (
+    "این تیکت به وکیل درخواست {code} ارجاع شود؟\n"
+    "\n"
+    "وکیل تیکت را می\u200cبیند و مسئول آن می\u200cشود. شما هم همچنان آن را می\u200cبینید."
+)
+BTN_CONFIRM_REFER = "بله، ارجاع شود"
+TICKET_REFERRED_TOAST = "تیکت ارجاع شد."
+TICKET_REFER_IMPOSSIBLE_TOAST = "این تیکت به درخواستی با وکیل فعال وصل نیست."
+TICKET_CLOSE_CONFIRM = (
+    "این تیکت بسته شود؟\n"
+    "\n"
+    "مراجع باخبر می\u200cشود. اگر باز هم پرسشی داشته باشد، تیکت تازه می\u200cفرستد."
+)
+BTN_CONFIRM_TICKET_CLOSE = "بله، بسته شود"
+TICKET_CLOSED_TOAST = "تیکت بسته شد."
+TICKET_CLOSED_STAFF_TOAST = "این تیکت بسته شده است و پاسخ فرستاده نشد."
+TICKET_NEW_STAFF = "تیکت پشتیبانی تازه رسید.\n\nکد تیکت:\n<code>{code}</code>"
+TICKET_CUSTOMER_REPLIED_STAFF = "مراجع در تیکت پیام تازه فرستاد.\n\nکد تیکت:\n<code>{code}</code>"
+TICKET_REFERRED_STAFF = "یک تیکت پشتیبانی به شما ارجاع شد.\n\nکد تیکت:\n<code>{code}</code>"
+BTN_OPEN_TICKET_STAFF = "باز کردن تیکت"
+TICKET_STATUS_OPEN = "منتظر پاسخ پشتیبانی"
+TICKET_STATUS_ANSWERED = "پاسخ داده شد"
+TICKET_STATUS_CLOSED = "بسته شد"
+CATEGORY_REQUEST = "دربارهٔ یکی از درخواست\u200cهایم"
+CATEGORY_BOT = "مشکل در کار با ربات"
+CATEGORY_PRIVACY = "حریم خصوصی و اطلاعات من"
+CATEGORY_OTHER = "موضوع دیگر"
+BTN_SUPPORT = "پشتیبانی"
+SUPPORT_HOME = (
+    "پشتیبانی\n"
+    "\n"
+    "برای پرسش دربارهٔ ربات، یکی از درخواست\u200cهایتان یا حریم خصوصی پیام بفرستید. پاسخ در همین ربات می\u200cآید.\n"
+    "زمان پاسخ را از پیش نمی\u200cتوانیم بگوییم.\n"
+    "\n"
+    "این بخش برای مشاورهٔ حقوقی نیست."
+)
+SUPPORT_HOME_TICKETS = "تیکت\u200cهای شما در زیر آمده است."
+SUPPORT_TICKET_BUTTON = "تیکت {code}، {status}"
+BTN_NEW_TICKET = "پیام تازه به پشتیبانی"
+SUPPORT_CATEGORY_PROMPT = "پیام به پشتیبانی\nمرحلهٔ ۱ از ۳\n\nموضوع پیام چیست؟"
+SUPPORT_PICK_REQUEST = "پیام به پشتیبانی\nمرحلهٔ ۱ از ۳\n\nدربارهٔ کدام درخواست است؟"
+SUPPORT_REQUEST_BUTTON = "درخواست {code}، {status}"
+SUPPORT_NO_REQUESTS_TOAST = "هنوز درخواستی ثبت نکرده\u200cاید. موضوع دیگری را انتخاب کنید."
+SUPPORT_MESSAGE_PROMPT = (
+    "پیام به پشتیبانی\n"
+    "مرحلهٔ ۲ از ۳\n"
+    "موضوع: {category}\n"
+    "\n"
+    "پیامتان را بنویسید. اگر لازم است، تا ۳ فایل (PDF، JPEG یا PNG) هم بفرستید."
+)
+SUPPORT_DRAFT_CURRENT = "متن تا اینجا:\n{text}\n\nفایل\u200cها: {files}"
+SUPPORT_TEXT_SAVED = "متن ذخیره شد."
+SUPPORT_FILE_RECEIVED = "فایل دریافت شد."
+SUPPORT_FILE_LIMIT = "این فایل ذخیره نشد. هر پیام حداکثر ۳ فایل دارد."
+SUPPORT_TEXT_NEEDED_TOAST = "اول متن پیام را بنویسید."
+SUPPORT_REVIEW = (
+    "پیام به پشتیبانی\n"
+    "مرحلهٔ ۳ از ۳\n"
+    "\n"
+    "موضوع: {category}\n"
+    "درخواست مرتبط: {request}\n"
+    "فایل\u200cها: {files}\n"
+    "\n"
+    "متن:\n"
+    "{text}"
+)
+BTN_SEND_TICKET = "فرستادن به پشتیبانی"
+SUPPORT_SENT = (
+    "پیام شما به پشتیبانی رسید.\n"
+    "\n"
+    "کد تیکت:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "پاسخ در همین ربات می\u200cآید. تیکت را از بخش «پشتیبانی» هم می\u200cبینید."
+)
+SUPPORT_TOO_MANY_OPEN = "اکنون ۳ تیکت باز دارید. پیش از تیکت تازه، در یکی از همان تیکت\u200cها پیام بفرستید یا یکی را ببندید."
+SUPPORT_TICKET = (
+    "تیکت پشتیبانی\n"
+    "\n"
+    "کد تیکت:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "موضوع: {category}\n"
+    "درخواست مرتبط: {request}\n"
+    "وضعیت: {status}"
+)
+TICKET_MESSAGE_YOU = "شما، {date}:\n{text}"
+TICKET_MESSAGE_SUPPORT = "پشتیبانی، {date}:\n{text}"
+BTN_TICKET_ADD = "فرستادن پیام در این تیکت"
+BTN_TICKET_CLOSE_MINE = "بستن تیکت"
+SUPPORT_REPLY_PROMPT = "پیام تازه در تیکت\n\nمتن را بنویسید. اگر لازم است، تا ۳ فایل هم بفرستید."
+SUPPORT_REPLY_SENT = "پیام شما در تیکت ثبت شد.\n\nکد تیکت:\n<code>{code}</code>"
+SUPPORT_TICKET_FULL = "این تیکت به سقف ۳۰ پیام رسیده است. برای ادامه، یک تیکت تازه بفرستید."
+SUPPORT_TICKET_CLOSED_TOAST = "این تیکت بسته شده است. پیام تازه را در تیکت تازه بفرستید."
+SUPPORT_NOT_FOUND_TOAST = "این تیکت پیدا نشد."
+SUPPORT_CLOSE_CONFIRM = (
+    "این تیکت بسته شود؟\n\nاگر باز هم پرسشی داشته باشید، تیکت تازه می\u200cفرستید."
+)
+SUPPORT_CLOSED_BY_YOU = "تیکت بسته شد.\n\nکد تیکت:\n<code>{code}</code>"
+SUPPORT_REPLY_NOTICE = "پاسخ پشتیبانی رسید.\n\nکد تیکت:\n<code>{code}</code>\n\n{text}"
+BTN_OPEN_TICKET = "دیدن تیکت"
+SUPPORT_CLOSED_NOTICE = (
+    "پشتیبانی این تیکت را بست.\n"
+    "\n"
+    "کد تیکت:\n"
+    "<code>{code}</code>\n"
+    "\n"
+    "اگر باز هم پرسشی دارید، تیکت تازه بفرستید."
+)
+LICENCE_EXPIRING_OWNER = (
+    "پایان اعتبار پروانهٔ یک وکیل نزدیک است.\n"
+    "\n"
+    "وکیل: {name}\n"
+    "پایان اعتبار: {date}\n"
+    "روزهای باقی\u200cمانده: {days}\n"
+    "\n"
+    "پس از این تاریخ، خدمت\u200cهای این وکیل درخواست تازه نمی\u200cگیرند و پیشنهاد هزینه ثبت نمی\u200cشود. برای تمدید، پروانهٔ تازه را با فرمان add-licence ثبت و در پنل تأیید کنید."
+)
+BOT_WAS_DOWN_OWNER = (
+    "ربات مدتی خاموش بود و دوباره کار می\u200cکند.\n"
+    "\n"
+    "آخرین نشانهٔ کار: {since}\n"
+    "شروع دوباره: {until}"
+)
+BOT_UPDATES_MAYBE_LOST = "تلگرام پیام\u200cهای رسیده را حداکثر ۲۴ ساعت نگه می\u200cدارد؛ ممکن است پیام\u200cهایی از این مدت به ربات نرسیده باشد."

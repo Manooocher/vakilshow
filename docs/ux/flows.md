@@ -1668,7 +1668,984 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 دفتر کار را متوقف کرد
 ```
 
-## ماشین وضعیت درخواست خدمت (ردیف‌های ۱ تا ۹ پیاده‌سازی‌شده در برش ۲ و ۳؛ بقیه در برش ۴)
+## برش ۴: قرارداد، پرداخت، نتیجه، بستن و توقف، لغو مراجع، پشتیبانی، اعلان‌ها
+
+وضعیت: طراحی برای بازبینی مالک و در حال پیاده‌سازی. دلیل‌های توقف کار، دسته‌های پشتیبانی و سقف‌ها پیشنهاد سازنده است.
+
+### قواعد
+
+- هر تغییر وضعیت درخواست، رویداد تاریخچه و اعلانش در یک تراکنش ثبت می‌شوند (AC-12). اعلان را worker برش ۳ می‌فرستد و تا ۵ بار دوباره تلاش می‌کند.
+- قرارداد و پرداخت بیرون ربات انجام می‌شوند. ربات فقط ثبت می‌کند که قرارداد امضا شد (با تاریخ) و دریافت هزینه دیده شد (با شمارهٔ مرجع). ربات هیچ مبلغ، شمارهٔ کارت یا دستور پرداختی به مراجع نشان نمی‌دهد.
+- دریافت هزینه فقط وقتی ثبت می‌شود که کارمند آن را در حساب یا دفتر مالی دیده باشد؛ عکس رسیدی که مراجع بفرستد کافی نیست.
+- نتیجه را فقط وکیل همان خدمت می‌فرستد: یک یادداشت و حداکثر ۵ فایل. مراجع نتیجه را با پیام جدید می‌گیرد و هر وقت بخواهد از «درخواست‌های من» دوباره دریافت می‌کند. فایل‌های نتیجه برای مراجع protected نیستند، چون مال خود اوست.
+- مراجع تا پیش از پذیرفتن پیشنهاد می‌تواند درخواستش را لغو کند. بعد از پذیرش، توقف کار با دفتر است و دلیلش به مراجع گفته می‌شود.
+- پشتیبانی برای پرسش دربارهٔ ربات، یک درخواست یا حریم خصوصی است، نه مشاورهٔ حقوقی. هر پیام پشتیبانی یک «تیکت» با کد، دسته، وضعیت و مسئول است. زمان پاسخ از پیش گفته نمی‌شود.
+- هر نفر حداکثر ۳ تیکت باز دارد و هر تیکت حداکثر ۳۰ پیام. پیام مراجع ۱۰ تا ۲۰۰۰ حرف و حداکثر ۳ فایل (PDF، JPEG یا PNG، تا ۱۵ مگابایت) دارد. پاسخ کارکنان فقط متن است.
+- متن تیکت‌ها، یادداشت نتیجه و شمارهٔ مرجع پرداخت رمزگذاری‌شده ذخیره می‌شوند. کارکنان تیکت را مثل پرونده با پیام protected می‌بینند که ۲۴ ساعت بعد پاک می‌شود، و هر بار دیدن فایل تیکت ثبت می‌شود.
+- مالک دو اعلان تازه می‌گیرد: نزدیک شدن پایان اعتبار پروانهٔ یک وکیل (۳۰ و ۷ روز مانده) و خاموش‌ماندن ربات بیش از ۱۰ دقیقه.
+
+### دسترسی نقش‌ها (افزوده به جدول برش ۳)
+
+| کار | مالک | وکیل همان خدمت | مدیر پرونده‌ی دیگر | اپراتور | ویرایشگر محتوا |
+|---|---|---|---|---|---|
+| ثبت قرارداد و ثبت دریافت هزینه | بله | بله | — | — | — |
+| فرستادن نتیجه و بستن پرونده | — | بله | — | — | — |
+| توقف کار پس از پذیرش (با دلیل) | بله | بله | — | — | — |
+| دیدن و پاسخ تیکت، به‌عهده‌گرفتن، بستن | همه | تیکت‌هایی که به او ارجاع شده | — | همه | — |
+| ارجاع تیکت به وکیل درخواست | بله | — | — | بله | — |
+| دیدن فایل تیکت (ثبت در log) | بله | تیکت ارجاع‌شده | — | بله | — |
+
+اپراتور پرونده نمی‌بیند؛ اگر تیکت به درخواستی وصل باشد، فقط کد پیگیری آن را می‌بیند.
+
+### صفحه‌های کارکنان: ادامهٔ پرونده
+
+| # | محرک | پاسخ | دکمه‌ها | نوع |
+|---|---|---|---|---|
+| ک۲۹ | «ثبت قرارداد» (در `awaiting_agreement`) | `AGREEMENT_DATE_PROMPT` | `BTN_TODAY`، `BTN_YESTERDAY`، `BTN_CANCEL` → ک۴ | ویرایش |
+| ک۳۰ | انتخاب یا فرستادن تاریخ درست | `AGREEMENT_PAYMENT_PROMPT` | `BTN_PAYMENT_FIRST`، `BTN_NO_PAYMENT_FIRST`، `BTN_BACK` → ک۲۹، `BTN_CANCEL` | ویرایش یا پیام جدید |
+| ک۳۱ | یکی از دو گزینه | `AGREEMENT_CONFIRM` | `BTN_CONFIRM_AGREEMENT`، `BTN_BACK` → ک۳۰، `BTN_CANCEL` | ویرایش |
+| ک۳۲ | «ثبت قرارداد» (تأیید) | `AGREEMENT_DONE_STAFF` و ک۴ تازه؛ به مراجع `AGREEMENT_RECORDED_PAYMENT` یا `AGREEMENT_RECORDED_START` | دکمه‌های ک۴ | ویرایش |
+| ک۳۳ | «ثبت دریافت هزینه» (در `awaiting_payment`) | `PAYMENT_REFERENCE_PROMPT` | `BTN_CANCEL` → ک۴ | ویرایش |
+| ک۳۴ | فرستادن شمارهٔ مرجع | `PAYMENT_CONFIRM` | `BTN_CONFIRM_PAYMENT`، `BTN_REWRITE` → ک۳۳، `BTN_CANCEL` | پیام جدید |
+| ک۳۵ | «ثبت دریافت» | `PAYMENT_DONE_STAFF` و ک۴ تازه؛ به مراجع `PAYMENT_RECORDED` | دکمه‌های ک۴ | ویرایش |
+| ک۳۶ | «فرستادن نتیجه» (در `in_progress`، فقط وکیل) | `DELIVERY_PROMPT` (+ `DELIVERY_CURRENT` اگر چیزی هست) | `BTN_REVIEW_DELIVERY` اگر یادداشت هست، `BTN_CANCEL` → ک۴ | ویرایش |
+| ک۳۷ | فرستادن متن یادداشت | `DELIVERY_NOTE_SAVED` و بعد متن ک۳۶ | دکمه‌های ک۳۶ | پیام جدید |
+| ک۳۸ | فرستادن فایل | `DELIVERY_FILE_RECEIVED` و بعد متن ک۳۶؛ خطاهای فایل مثل برش ۲ (`DOC_*`) | دکمه‌های ک۳۶ | پیام جدید |
+| ک۳۹ | «مرور و فرستادن» | `DELIVERY_CONFIRM` | `BTN_SEND_DELIVERY`، `BTN_BACK` → ک۳۶، `BTN_CANCEL` | ویرایش |
+| ک۴۰ | «فرستادن نتیجه به مراجع» | `DELIVERY_DONE_STAFF` و ک۴ تازه؛ به مراجع `RESULT_DELIVERED` | دکمه‌های ک۴ | ویرایش |
+| ک۴۱ | «بستن پرونده» (در `delivered`، فقط وکیل) | `CLOSE_CONFIRM` | `BTN_CONFIRM_CLOSE`، `BTN_BACK` → ک۴ | ویرایش |
+| ک۴۲ | «بله، بستن» | `CLOSE_DONE_STAFF` و ک۴ تازه؛ به مراجع `REQUEST_CLOSED_NOTICE` | دکمه‌های ک۴ | ویرایش |
+| ک۴۳ | «توقف کار» (در `awaiting_agreement`، `awaiting_payment` یا `in_progress`) | `STOP_REASONS_PROMPT` | `STOP_REASON_*`، `BTN_CANCEL` → ک۴ | ویرایش |
+| ک۴۴ | یک دلیل | `STOP_CONFIRM` | `BTN_CONFIRM_STOP`، `BTN_BACK` → ک۴۳ | ویرایش |
+| ک۴۵ | «بله، کار متوقف شود» | `STOP_DONE_STAFF` و ک۴ تازه؛ به مراجع `OFFICE_STOPPED` | دکمه‌های ک۴ | ویرایش |
+
+ک۴ (پرونده) از این برش این بخش‌ها را هم دارد: `CASE_AGREEMENT_SECTION` (تاریخ قرارداد و اینکه پرداخت پیش از شروع لازم بود)، `CASE_PAYMENT_SECTION` (زمان ثبت و شمارهٔ مرجع)، `CASE_DELIVERY_SECTION` (زمان، یادداشت و تعداد فایل؛ فایل‌های نتیجه هم دکمهٔ `BTN_CASE_DOC` می‌گیرند)، `CASE_STOP_REASON`، و `CASE_CANCELLED_BY_CUSTOMER`. کارهای هر وضعیت:
+
+| وضعیت | کارها |
+|---|---|
+| `awaiting_agreement` | `BTN_CASE_AGREEMENT`، `BTN_CASE_STOP` |
+| `awaiting_payment` | `BTN_CASE_PAYMENT`، `BTN_CASE_STOP` |
+| `in_progress` | `BTN_CASE_DELIVER` (فقط وکیل)، `BTN_CASE_STOP` |
+| `delivered` | `BTN_CASE_CLOSE` (فقط وکیل) |
+
+صف «پیشنهاد پذیرفته‌شده» به دو دسته تقسیم می‌شود: `QUEUE_AGREED` (`awaiting_agreement` و `awaiting_payment`) و `QUEUE_WORK` (`in_progress` و `delivered`). `STAFF_HOME` هم همین دو شمارش را نشان می‌دهد.
+
+### صفحه‌های کارکنان: پشتیبانی
+
+| # | محرک | پاسخ | دکمه‌ها | نوع |
+|---|---|---|---|---|
+| ت۱ | «پشتیبانی» در پنل (مالک، اپراتور، وکیل) | `STAFF_SUPPORT` | `SUPPORT_QUEUE_OPEN`، `SUPPORT_QUEUE_ANSWERED`، `SUPPORT_QUEUE_MINE`، `SUPPORT_QUEUE_CLOSED`، `BTN_STAFF_HOME` | ویرایش |
+| ت۲ | یکی از دسته‌ها | `STAFF_TICKET_LIST` یا `STAFF_TICKET_EMPTY` (حداکثر ۲۰) | `TICKET_BUTTON` برای هر تیکت، `BTN_BACK` → ت۱ | ویرایش |
+| ت۳ | یک تیکت (از ت۲، جست‌وجو یا اعلان) | `STAFF_TICKET` + `TICKET_MESSAGE_CUSTOMER` / `TICKET_MESSAGE_STAFF` برای ۱۰ پیام آخر + `CASE_AUTO_DELETE` | `BTN_TICKET_FILE` برای هر فایل، `BTN_TICKET_REPLY`، `BTN_TICKET_TAKE` (اگر مسئول ندارد)، `BTN_TICKET_REFER` (مالک و اپراتور، اگر به درخواستی وصل است و وکیلش فعال است)، `BTN_TICKET_CLOSE`، `BTN_TICKET_BACK` → ت۱، `BTN_STAFF_HOME` | پیام جدید محافظت‌شده |
+| ت۴ | «فایل n» | فایل با caption `TICKET_FILE_CAPTION` | — | سند جدید محافظت‌شده |
+| ت۵ | «پاسخ» | `TICKET_ANSWER_PROMPT` | `BTN_CANCEL` → ت۳ | ویرایش |
+| ت۶ | فرستادن متن پاسخ | `TICKET_ANSWER_CONFIRM` | `BTN_SEND_TICKET_ANSWER`، `BTN_REWRITE` → ت۵، `BTN_CANCEL` | پیام جدید محافظت‌شده |
+| ت۷ | «فرستادن پاسخ» | `TICKET_ANSWER_SENT` و ت۳ تازه؛ به مراجع `SUPPORT_REPLY_NOTICE` | دکمه‌های ت۳ | ویرایش |
+| ت۸ | «به عهده می‌گیرم» | پاسخ کلیک `TICKET_TAKEN_TOAST` و ت۳ تازه | دکمه‌های ت۳ | ویرایش |
+| ت۹ | «ارجاع به وکیل درخواست» | `TICKET_REFER_CONFIRM` | `BTN_CONFIRM_REFER`، `BTN_BACK` → ت۳ | ویرایش |
+| ت۱۰ | «بله، ارجاع شود» | پاسخ کلیک `TICKET_REFERRED_TOAST` و ت۳ تازه؛ به وکیل `TICKET_REFERRED_STAFF` | دکمه‌های ت۳ | ویرایش |
+| ت۱۱ | «بستن تیکت» | `TICKET_CLOSE_CONFIRM` | `BTN_CONFIRM_TICKET_CLOSE`، `BTN_BACK` → ت۳ | ویرایش |
+| ت۱۲ | «بله، بسته شود» | پاسخ کلیک `TICKET_CLOSED_TOAST` و ت۳ تازه؛ به مراجع `SUPPORT_CLOSED_NOTICE` | دکمه‌های ت۳ | ویرایش |
+
+«جست‌وجوی کد پیگیری» (ک۱۷) کد تیکت را هم می‌پذیرد و برای کسی که تیکت را می‌بیند ت۳ را باز می‌کند. صفحهٔ اول اپراتور از این برش `STAFF_HOME_SUPPORT` است (به‌جای `STAFF_HOME_NO_CASES`). ویرایشگر محتوا همچنان `STAFF_HOME_NO_CASES` می‌بیند.
+
+### صفحه‌های مراجع: ادامهٔ درخواست
+
+| # | محرک | پاسخ | دکمه‌ها | نوع |
+|---|---|---|---|---|
+| م۱۶ | «لغو درخواست» در جزئیات (د۲۱؛ در `pending_review`، `needs_information`، `awaiting_customer_acceptance` یا `quote_expired`) | `CANCEL_REQUEST_CONFIRM` | `BTN_CONFIRM_CANCEL_REQUEST`، `BTN_BACK` → د۲۱ | ویرایش |
+| م۱۷ | «بله، لغو شود» | `REQUEST_CANCELLED`؛ به کارکنان `REQUEST_CANCELLED_STAFF` | `BTN_MY_REQUESTS`، `BTN_MAIN_MENU` | ویرایش |
+| م۱۸ | دفتر قرارداد را ثبت کرد | `AGREEMENT_RECORDED_PAYMENT` یا `AGREEMENT_RECORDED_START` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
+| م۱۹ | دفتر دریافت هزینه را ثبت کرد | `PAYMENT_RECORDED` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
+| م۲۰ | وکیل نتیجه را فرستاد | `RESULT_DELIVERED` | `BTN_GET_RESULT_FILES` (اگر فایل هست)، `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
+| م۲۱ | «دریافت فایل‌های نتیجه» یا «دریافت نتیجه» در د۲۱ | `RESULT_AGAIN` (یادداشت) و بعد هر فایل با caption `RESULT_FILE_CAPTION` | — | پیام و سند جدید |
+| م۲۲ | پرونده بسته شد | `REQUEST_CLOSED_NOTICE` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
+| م۲۳ | دفتر کار را متوقف کرد | `OFFICE_STOPPED` | `BTN_SUPPORT`، `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
+
+د۲۱ (جزئیات درخواست) از این برش `BTN_CANCEL_SUBMITTED` را در چهار وضعیت بالا، و `BTN_GET_RESULT` را در `delivered` و `closed` دارد. بخش `DETAIL_STOP_REASON` در `cancelled_by_office` می‌آید.
+
+### صفحه‌های مراجع: پشتیبانی
+
+منوی اصلی دکمهٔ پنجم `BTN_SUPPORT` را می‌گیرد.
+
+| # | محرک | پاسخ | دکمه‌ها | نوع |
+|---|---|---|---|---|
+| ش۱ | «پشتیبانی» | `SUPPORT_HOME` (+ `SUPPORT_HOME_TICKETS` اگر تیکتی هست) | `SUPPORT_TICKET_BUTTON` برای ۱۰ تیکت آخر، `BTN_NEW_TICKET`، `BTN_MAIN_MENU` | ویرایش |
+| ش۲ | «پیام تازه به پشتیبانی» | `SUPPORT_CATEGORY_PROMPT` (مرحلهٔ ۱ از ۳) | `CATEGORY_REQUEST`، `CATEGORY_BOT`، `CATEGORY_PRIVACY`، `CATEGORY_OTHER`، `BTN_BACK` → ش۱ | ویرایش |
+| ش۳ | «دربارهٔ یکی از درخواست‌هایم» | `SUPPORT_PICK_REQUEST` (۱۰ درخواست آخر) | `SUPPORT_REQUEST_BUTTON` برای هر درخواست، `BTN_BACK` → ش۲ | ویرایش |
+| ش۴ | یک دسته (یا یک درخواست) | `SUPPORT_MESSAGE_PROMPT` (مرحلهٔ ۲ از ۳) (+ `SUPPORT_DRAFT_CURRENT` اگر چیزی نوشته شده) | `BTN_CONTINUE` اگر متن هست، `BTN_BACK` → ش۲، `BTN_CANCEL` | ویرایش |
+| ش۵ | فرستادن متن | `SUPPORT_TEXT_SAVED` و بعد متن ش۴ | دکمه‌های ش۴ | پیام جدید |
+| ش۶ | فرستادن فایل | `SUPPORT_FILE_RECEIVED` و بعد متن ش۴؛ خطاهای فایل مثل برش ۲ | دکمه‌های ش۴ | پیام جدید |
+| ش۷ | «ادامه» | `SUPPORT_REVIEW` (مرحلهٔ ۳ از ۳) | `BTN_SEND_TICKET`، `BTN_BACK` → ش۴، `BTN_CANCEL` | ویرایش |
+| ش۸ | «فرستادن به پشتیبانی» | `SUPPORT_SENT`؛ به کارکنان `TICKET_NEW_STAFF` | `BTN_SUPPORT`، `BTN_MAIN_MENU` | پیام جدید |
+| ش۹ | یک تیکت در ش۱ | `SUPPORT_TICKET` + `TICKET_MESSAGE_YOU` / `TICKET_MESSAGE_SUPPORT` برای ۱۰ پیام آخر | `BTN_TICKET_ADD` و `BTN_TICKET_CLOSE_MINE` (اگر باز است)، `BTN_BACK` → ش۱، `BTN_MAIN_MENU` | ویرایش |
+| ش۱۰ | «فرستادن پیام در این تیکت» | `SUPPORT_REPLY_PROMPT` (+ `SUPPORT_DRAFT_CURRENT`) | `BTN_SEND_TICKET` اگر متن هست، `BTN_CANCEL` → ش۹ | ویرایش |
+| ش۱۱ | «فرستادن به پشتیبانی» (پیام در تیکت) | `SUPPORT_REPLY_SENT`؛ به مسئول تیکت یا اپراتورها `TICKET_CUSTOMER_REPLIED_STAFF` | `BTN_SUPPORT`، `BTN_MAIN_MENU` | ویرایش |
+| ش۱۲ | «بستن تیکت» → «بله، بسته شود» | `SUPPORT_CLOSE_CONFIRM`، سپس `SUPPORT_CLOSED_BY_YOU` | `BTN_CONFIRM_TICKET_CLOSE`، `BTN_BACK` → ش۹؛ سپس `BTN_SUPPORT`، `BTN_MAIN_MENU` | ویرایش |
+| ش۱۳ | پاسخ پشتیبانی رسید | `SUPPORT_REPLY_NOTICE` | `BTN_OPEN_TICKET`، `BTN_SUPPORT` | پیام جدید (اعلان) |
+| ش۱۴ | کارکنان تیکت را بستند | `SUPPORT_CLOSED_NOTICE` | `BTN_SUPPORT` | پیام جدید (اعلان) |
+
+گیرندهٔ اعلان تیکت تازه یا پیام تازهٔ مراجع: مسئول تیکت اگر فعال است؛ وگرنه همهٔ اپراتورهای فعال؛ اگر اپراتوری نیست، مالک.
+
+### اعلان‌های مالک
+
+| محرک | پیام |
+|---|---|
+| پروانهٔ تأییدشدهٔ یک وکیل ۳۰ یا ۷ روز دیگر تمام می‌شود (worker یک بار در روز بررسی می‌کند؛ هر آستانه یک بار) | `LICENCE_EXPIRING_OWNER` با دکمهٔ `BTN_STAFF_LAWYERS` |
+| ربات پس از بیش از ۱۰ دقیقه خاموشی دوباره شروع شد | `BOT_WAS_DOWN_OWNER` (+ `BOT_UPDATES_MAYBE_LOST` اگر خاموشی ۲۳ ساعت یا بیشتر بود) |
+
+### خطاها و حالت‌های مرزی
+
+| حالت | پاسخ |
+|---|---|
+| تاریخ قرارداد نادرست، در آینده، یا پیش از ثبت درخواست | `AGREEMENT_DATE_INVALID` و همان صفحه |
+| شمارهٔ مرجع پرداخت کوتاه‌تر از ۳ یا بلندتر از ۶۴ حرف | `PAYMENT_REFERENCE_INVALID` و همان صفحه |
+| یادداشت نتیجه کوتاه‌تر از ۱۰ یا بلندتر از ۲۰۰۰ حرف؛ پیام تیکت کوتاه‌تر از ۱۰ یا بلندتر از ۲۰۰۰؛ پاسخ کارکنان کوتاه‌تر از ۲ یا بلندتر از ۲۰۰۰ | `TEXT_TOO_SHORT` یا `TEXT_TOO_LONG` و همان صفحه |
+| فایل ششم نتیجه، یا فایل چهارم پیام تیکت | `DELIVERY_FILE_LIMIT` یا `SUPPORT_FILE_LIMIT`؛ دانلود نمی‌شود |
+| «مرور و فرستادن» نتیجه بدون یادداشت | پاسخ کلیک `DELIVERY_NOTE_NEEDED_TOAST` |
+| فایل وقتی ورودی متنی کارکنان باز است (تاریخ، مرجع، پاسخ تیکت) | `INPUT_EXPECTS_TEXT`؛ دانلود نمی‌شود |
+| هر کار روی پرونده‌ای که وضعیتش در این فاصله عوض شده، یا دکمهٔ تأیید دو بار | یک بار انجام می‌شود؛ کلیک دوم `STAFF_STALE_TOAST` |
+| مراجع «لغو درخواست» را وقتی می‌زند که دفتر همان لحظه پیشنهاد را ثبت کرده یا پذیرش ثبت شده | اگر وضعیت هنوز قابل لغو است، لغو می‌شود و پیشنهاد باز هم بسته می‌شود؛ وگرنه پاسخ کلیک `CANCEL_NOT_POSSIBLE_TOAST` و د۲۱ تازه |
+| «دریافت نتیجه» برای درخواست دیگری (شناسهٔ جعلی) | `REQUEST_NOT_FOUND_TOAST` و د۱۹ |
+| فایل نتیجه روی دیسک نیست یا hash نمی‌خواند | `RESULT_FILE_MISSING` به‌جای همان فایل؛ بقیه فرستاده می‌شوند؛ `attachment.integrity_failed` در log |
+| تیکت چهارم باز | `SUPPORT_TOO_MANY_OPEN` با دکمهٔ `BTN_SUPPORT` |
+| پیام سی‌ویکم یک تیکت | `SUPPORT_TICKET_FULL`؛ یک تیکت تازه لازم است |
+| «دربارهٔ یکی از درخواست‌هایم» وقتی درخواستی ثبت نشده | پاسخ کلیک `SUPPORT_NO_REQUESTS_TOAST` و همان صفحه |
+| «ادامه» یا «فرستادن» بدون متن | پاسخ کلیک `SUPPORT_TEXT_NEEDED_TOAST` |
+| تیکت کس دیگر (شناسهٔ جعلی) | `SUPPORT_NOT_FOUND_TOAST` و ش۱ |
+| پیام در تیکتی که در این فاصله بسته شد | پاسخ کلیک `SUPPORT_TICKET_CLOSED_TOAST` و ش۹ تازه؛ متن نوشته‌شده می‌ماند تا تیکت تازه |
+| کارمندی که تیکت را نمی‌بیند (ویرایشگر محتوا، مدیر پرونده‌ای که تیکت به او ارجاع نشده) | `STAFF_NOT_FOUND_TOAST` |
+| «ارجاع» وقتی تیکت به درخواستی وصل نیست یا وکیلش فعال نیست | پاسخ کلیک `TICKET_REFER_IMPOSSIBLE_TOAST` |
+| پاسخ کارکنان به تیکتی که مراجع بسته | پاسخ کلیک `TICKET_CLOSED_STAFF_TOAST`؛ پاسخ فرستاده نمی‌شود |
+
+### داده‌ای که ذخیره می‌شود
+
+| داده | جا | رمزگذاری |
+|---|---|---|
+| قرارداد: تاریخ امضا، پرداخت پیش از شروع، چه کسی ثبت کرد | `agreements` | نه |
+| دریافت هزینه: زمان، چه کسی ثبت کرد؛ شمارهٔ مرجع | `payments`؛ `payments.reference_enc` | مرجع: AES-256-GCM |
+| نتیجه: یادداشت، زمان فرستادن؛ فایل‌ها | `deliveries.note_enc`؛ `attachments` (با `delivery_id`) | AES-256-GCM |
+| تیکت: کد، دسته، درخواست مرتبط، وضعیت، مسئول | `support_tickets` | نه |
+| پیام‌های تیکت؛ فایل‌های تیکت | `support_messages.body_enc`؛ `attachments` (با `ticket_id`) | AES-256-GCM |
+| دیدن فایل تیکت | `document_access_logs` | — |
+
+### `callback_data` برش ۴ (همه زیر ۶۴ بایت)
+
+- `s:<act>:<id>:<val>` با کارهای تازه: `g` (ثبت قرارداد)، `y` (ثبت دریافت)، `v` (فرستادن نتیجه)، `z`/`zy` (بستن پرونده)، `w`/`wr`/`wy` (توقف کار: دلیل‌ها، تأیید، انجام)، `u` (پشتیبانی؛ `val` دسته)، `uc` (تیکت)، `ud` (فایل تیکت)، `ur` (پاسخ)، `ua` (به عهده گرفتن)، `uf`/`ufy` (ارجاع)، `ux`/`uxy` (بستن تیکت)؛
+- `in:<input_id>:<act>:<val>` با کارهای تازه: `dt` (امروز یا دیروز)، `pf` (پرداخت پیش از شروع: `y` یا `n`)، `ct` (دستهٔ تیکت)، `rq` (درخواست مرتبط با تیکت؛ `val` شناسه)؛
+- `cn:<request_id>:<act>`: لغو درخواست توسط مراجع (`c` تأیید، `y` انجام)؛
+- `rf:<request_id>`: دریافت نتیجه؛
+- `tk:<ticket_id>:<act>`: تیکت برای مراجع (`v` دیدن، `r` پیام تازه، `x`/`xy` بستن).
+
+### متن پیام‌ها
+
+```fa:AGREEMENT_DATE_PROMPT
+ثبت قرارداد
+
+قرارداد در چه تاریخی امضا شد؟ یکی از دکمه‌ها را بزنید یا تاریخ را به شکل ۱۴۰۵/۰۹/۲۹ بفرستید.
+```
+
+```fa:BTN_TODAY
+امروز
+```
+
+```fa:BTN_YESTERDAY
+دیروز
+```
+
+```fa:AGREEMENT_DATE_INVALID
+این تاریخ پذیرفته نشد. تاریخ را به شکل ۱۴۰۵/۰۹/۲۹ بفرستید؛ نه در آینده و نه پیش از ثبت درخواست.
+```
+
+```fa:AGREEMENT_PAYMENT_PROMPT
+ثبت قرارداد
+تاریخ امضا: {date}
+
+طبق قرارداد، پرداخت پیش از شروع کار لازم است؟
+```
+
+```fa:BTN_PAYMENT_FIRST
+بله، اول پرداخت
+```
+
+```fa:BTN_NO_PAYMENT_FIRST
+نه، کار شروع می‌شود
+```
+
+```fa:AGREEMENT_CONFIRM
+ثبت قرارداد را تأیید می‌کنید؟
+
+تاریخ امضا: {date}
+وضعیت بعدی: {status}
+
+مراجع از این تغییر باخبر می‌شود.
+```
+
+```fa:BTN_CONFIRM_AGREEMENT
+ثبت قرارداد
+```
+
+```fa:AGREEMENT_DONE_STAFF
+قرارداد ثبت شد.
+```
+
+```fa:PAYMENT_REFERENCE_PROMPT
+ثبت دریافت هزینه
+
+شمارهٔ مرجع دریافت را بفرستید؛ مثلاً شمارهٔ پیگیری بانکی یا شمارهٔ سند دفتر مالی.
+فقط وقتی ثبت کنید که دریافت را در حساب یا دفتر مالی دیده‌اید. عکس رسید به‌تنهایی کافی نیست.
+```
+
+```fa:PAYMENT_REFERENCE_INVALID
+این شماره پذیرفته نشد. شمارهٔ مرجع باید ۳ تا ۶۴ نویسه باشد. دوباره بفرستید.
+```
+
+```fa:PAYMENT_CONFIRM
+دریافت هزینه ثبت شود؟
+
+شمارهٔ مرجع: {reference}
+
+پس از ثبت، وضعیت درخواست «در حال انجام» می‌شود و مراجع باخبر می‌شود.
+```
+
+```fa:BTN_CONFIRM_PAYMENT
+ثبت دریافت
+```
+
+```fa:PAYMENT_DONE_STAFF
+دریافت هزینه ثبت شد.
+```
+
+```fa:DELIVERY_PROMPT
+فرستادن نتیجه
+
+یادداشت نتیجه را بنویسید و فایل‌های نتیجه را بفرستید (PDF، JPEG یا PNG؛ حداکثر ۵ فایل).
+مراجع همین یادداشت و فایل‌ها را می‌گیرد.
+```
+
+```fa:DELIVERY_CURRENT
+یادداشت تا اینجا:
+{note}
+
+فایل‌های نتیجه: {files}
+```
+
+```fa:DELIVERY_NOTE_SAVED
+یادداشت ذخیره شد.
+```
+
+```fa:DELIVERY_FILE_RECEIVED
+فایل نتیجه دریافت شد.
+```
+
+```fa:DELIVERY_FILE_LIMIT
+این فایل ذخیره نشد. نتیجه حداکثر ۵ فایل دارد.
+```
+
+```fa:DELIVERY_NOTE_NEEDED_TOAST
+اول یادداشت نتیجه را بنویسید.
+```
+
+```fa:BTN_REVIEW_DELIVERY
+مرور و فرستادن
+```
+
+```fa:DELIVERY_CONFIRM
+این نتیجه برای مراجع فرستاده شود؟
+
+یادداشت:
+{note}
+
+فایل‌ها: {files}
+
+پس از فرستادن، نتیجه پس گرفته نمی‌شود.
+```
+
+```fa:BTN_SEND_DELIVERY
+فرستادن نتیجه به مراجع
+```
+
+```fa:DELIVERY_DONE_STAFF
+نتیجه برای مراجع فرستاده شد.
+```
+
+```fa:CLOSE_CONFIRM
+این پرونده بسته شود؟
+
+پس از بستن، کار دیگری روی آن ثبت نمی‌شود. مراجع باخبر می‌شود و نتیجه همچنان برایش در دسترس است.
+```
+
+```fa:BTN_CONFIRM_CLOSE
+بله، بستن
+```
+
+```fa:CLOSE_DONE_STAFF
+پرونده بسته شد.
+```
+
+```fa:STOP_REASONS_PROMPT
+توقف کار
+
+دلیل را انتخاب کنید. همین دلیل به مراجع گفته می‌شود.
+```
+
+```fa:STOP_REASON_NO_AGREEMENT
+قرارداد بسته نشد
+```
+
+```fa:STOP_REASON_NO_PAYMENT
+پرداخت طبق قرارداد انجام نشد
+```
+
+```fa:STOP_REASON_CUSTOMER_WITHDREW
+مراجع از ادامهٔ کار انصراف داد
+```
+
+```fa:STOP_REASON_OFFICE_UNABLE
+دفتر نمی‌تواند کار را ادامه دهد
+```
+
+```fa:STOP_CONFIRM
+کار روی این پرونده متوقف شود؟
+
+دلیل: {reason}
+
+این کار برگشت ندارد و مراجع باخبر می‌شود.
+```
+
+```fa:BTN_CONFIRM_STOP
+بله، کار متوقف شود
+```
+
+```fa:STOP_DONE_STAFF
+کار متوقف شد.
+```
+
+```fa:BTN_CASE_AGREEMENT
+ثبت قرارداد
+```
+
+```fa:BTN_CASE_PAYMENT
+ثبت دریافت هزینه
+```
+
+```fa:BTN_CASE_DELIVER
+فرستادن نتیجه
+```
+
+```fa:BTN_CASE_CLOSE
+بستن پرونده
+```
+
+```fa:BTN_CASE_STOP
+توقف کار
+```
+
+```fa:CASE_AGREEMENT_SECTION
+قرارداد: امضا در {date}؛ پرداخت پیش از شروع: {payment_first}
+```
+
+```fa:CASE_PAYMENT_SECTION
+دریافت هزینه: ثبت در {date}؛ شمارهٔ مرجع: {reference}
+```
+
+```fa:CASE_DELIVERY_SECTION
+نتیجه: فرستاده در {date}؛ فایل‌ها: {files}
+یادداشت نتیجه:
+{note}
+```
+
+```fa:CASE_STOP_REASON
+دلیل توقف کار: {reason}
+```
+
+```fa:CASE_CANCELLED_BY_CUSTOMER
+مراجع درخواست را لغو کرد.
+```
+
+```fa:YES
+بله
+```
+
+```fa:NO
+نه
+```
+
+```fa:QUEUE_WORK
+در حال انجام یا نتیجه‌فرستاده ({n})
+```
+
+```fa:BTN_CANCEL_SUBMITTED
+لغو درخواست
+```
+
+```fa:CANCEL_REQUEST_CONFIRM
+این درخواست لغو شود؟
+
+دفتر دیگر روی آن کاری نمی‌کند و این کار برگشت ندارد. اگر پرسش یا پیشنهادی باز است، بسته می‌شود.
+```
+
+```fa:BTN_CONFIRM_CANCEL_REQUEST
+بله، لغو شود
+```
+
+```fa:REQUEST_CANCELLED
+درخواست لغو شد.
+
+کد پیگیری:
+<code>{code}</code>
+```
+
+```fa:CANCEL_NOT_POSSIBLE_TOAST
+این درخواست دیگر از اینجا لغو نمی‌شود. برای توقف کار از پشتیبانی پیام بفرستید.
+```
+
+```fa:REQUEST_CANCELLED_STAFF
+مراجع درخواست را لغو کرد.
+
+کد پیگیری:
+<code>{code}</code>
+```
+
+```fa:AGREEMENT_RECORDED_PAYMENT
+دفتر ثبت کرد که قرارداد امضا شده است.
+
+کد پیگیری:
+<code>{code}</code>
+
+گام بعد پرداخت طبق همان قرارداد و بیرون از ربات است. ربات مبلغ یا شمارهٔ حساب نمی‌فرستد.
+```
+
+```fa:AGREEMENT_RECORDED_START
+دفتر ثبت کرد که قرارداد امضا شده و کار شروع شده است.
+
+کد پیگیری:
+<code>{code}</code>
+```
+
+```fa:PAYMENT_RECORDED
+دفتر دریافت هزینه را ثبت کرد و کار شروع شده است.
+
+کد پیگیری:
+<code>{code}</code>
+```
+
+```fa:RESULT_DELIVERED
+نتیجهٔ درخواست شما آماده است.
+
+کد پیگیری:
+<code>{code}</code>
+
+یادداشت وکیل:
+{note}
+```
+
+```fa:BTN_GET_RESULT_FILES
+دریافت فایل‌های نتیجه
+```
+
+```fa:BTN_GET_RESULT
+دریافت نتیجه
+```
+
+```fa:RESULT_AGAIN
+نتیجهٔ درخواست
+
+کد پیگیری:
+<code>{code}</code>
+
+یادداشت وکیل:
+{note}
+
+فایل‌ها: {files}
+```
+
+```fa:RESULT_FILE_CAPTION
+فایل نتیجهٔ {n}
+```
+
+```fa:RESULT_FILE_MISSING
+فایل نتیجهٔ {n} فرستاده نشد. از پشتیبانی پیام بفرستید تا دفتر دوباره بفرستد.
+```
+
+```fa:REQUEST_CLOSED_NOTICE
+پرونده بسته شد.
+
+کد پیگیری:
+<code>{code}</code>
+
+نتیجه همچنان از «درخواست‌های من» در دسترس است.
+```
+
+```fa:OFFICE_STOPPED
+دفتر کار روی درخواست شما را متوقف کرد.
+
+کد پیگیری:
+<code>{code}</code>
+
+دلیل: {reason}
+
+برای پرسش دربارهٔ آن از پشتیبانی پیام بفرستید.
+```
+
+```fa:DETAIL_STOP_REASON
+دلیل توقف کار: {reason}
+```
+
+```fa:STAFF_HOME_SUPPORT
+پنل کارکنان
+نقش شما: {role}
+
+تیکت‌های منتظر پاسخ: {open}
+تیکت‌هایی که مسئولش شما هستید: {mine}
+```
+
+```fa:BTN_STAFF_SUPPORT
+پشتیبانی ({n})
+```
+
+```fa:STAFF_SUPPORT
+پشتیبانی
+
+دسته‌ای را انتخاب کنید.
+```
+
+```fa:SUPPORT_QUEUE_OPEN
+منتظر پاسخ ({n})
+```
+
+```fa:SUPPORT_QUEUE_ANSWERED
+پاسخ داده‌شده ({n})
+```
+
+```fa:SUPPORT_QUEUE_MINE
+مسئولش من هستم ({n})
+```
+
+```fa:SUPPORT_QUEUE_CLOSED
+بسته‌شده‌ها (۲۰ مورد آخر)
+```
+
+```fa:STAFF_TICKET_LIST
+{title}
+
+تیکتی را انتخاب کنید. حداکثر ۲۰ مورد نشان داده می‌شود.
+```
+
+```fa:STAFF_TICKET_EMPTY
+{title}
+
+تیکتی در این دسته نیست.
+```
+
+```fa:TICKET_BUTTON
+تیکت {code}، {date}
+```
+
+```fa:STAFF_TICKET
+تیکت
+
+کد تیکت:
+<code>{code}</code>
+
+دسته: {category}
+درخواست مرتبط: {request}
+وضعیت: {status}
+مسئول: {assignee}
+شروع: {created}
+```
+
+```fa:TICKET_MESSAGE_CUSTOMER
+مراجع، {date}:
+{text}
+```
+
+```fa:TICKET_MESSAGE_STAFF
+پشتیبانی ({role})، {date}:
+{text}
+```
+
+```fa:TICKET_FILES
+فایل‌های پیوست: {n}
+```
+
+```fa:TICKET_NO_REQUEST
+ندارد
+```
+
+```fa:TICKET_NO_ASSIGNEE
+هنوز کسی
+```
+
+```fa:TICKET_ASSIGNEE_YOU
+شما
+```
+
+```fa:TICKET_FILE_CAPTION
+فایل {n} تیکت
+
+کد تیکت:
+<code>{code}</code>
+
+این پیام ۲۴ ساعت بعد از این گفتگو پاک می‌شود.
+```
+
+```fa:BTN_TICKET_FILE
+فایل {n}
+```
+
+```fa:BTN_TICKET_REPLY
+پاسخ
+```
+
+```fa:BTN_TICKET_TAKE
+به عهده می‌گیرم
+```
+
+```fa:BTN_TICKET_REFER
+ارجاع به وکیل درخواست
+```
+
+```fa:BTN_TICKET_CLOSE
+بستن تیکت
+```
+
+```fa:BTN_TICKET_BACK
+بازگشت به پشتیبانی
+```
+
+```fa:TICKET_ANSWER_PROMPT
+پاسخ به تیکت
+
+متن پاسخ را بفرستید. مراجع همین متن را می‌بیند.
+نظر حقوقی دربارهٔ پرونده را در پشتیبانی ندهید؛ اگر پرسش حقوقی است، تیکت را به وکیل درخواست ارجاع دهید.
+```
+
+```fa:TICKET_ANSWER_CONFIRM
+این پاسخ فرستاده شود؟
+
+{text}
+```
+
+```fa:BTN_SEND_TICKET_ANSWER
+فرستادن پاسخ
+```
+
+```fa:TICKET_ANSWER_SENT
+پاسخ فرستاده شد.
+```
+
+```fa:TICKET_TAKEN_TOAST
+مسئول این تیکت شما هستید.
+```
+
+```fa:TICKET_REFER_CONFIRM
+این تیکت به وکیل درخواست {code} ارجاع شود؟
+
+وکیل تیکت را می‌بیند و مسئول آن می‌شود. شما هم همچنان آن را می‌بینید.
+```
+
+```fa:BTN_CONFIRM_REFER
+بله، ارجاع شود
+```
+
+```fa:TICKET_REFERRED_TOAST
+تیکت ارجاع شد.
+```
+
+```fa:TICKET_REFER_IMPOSSIBLE_TOAST
+این تیکت به درخواستی با وکیل فعال وصل نیست.
+```
+
+```fa:TICKET_CLOSE_CONFIRM
+این تیکت بسته شود؟
+
+مراجع باخبر می‌شود. اگر باز هم پرسشی داشته باشد، تیکت تازه می‌فرستد.
+```
+
+```fa:BTN_CONFIRM_TICKET_CLOSE
+بله، بسته شود
+```
+
+```fa:TICKET_CLOSED_TOAST
+تیکت بسته شد.
+```
+
+```fa:TICKET_CLOSED_STAFF_TOAST
+این تیکت بسته شده است و پاسخ فرستاده نشد.
+```
+
+```fa:TICKET_NEW_STAFF
+تیکت پشتیبانی تازه رسید.
+
+کد تیکت:
+<code>{code}</code>
+```
+
+```fa:TICKET_CUSTOMER_REPLIED_STAFF
+مراجع در تیکت پیام تازه فرستاد.
+
+کد تیکت:
+<code>{code}</code>
+```
+
+```fa:TICKET_REFERRED_STAFF
+یک تیکت پشتیبانی به شما ارجاع شد.
+
+کد تیکت:
+<code>{code}</code>
+```
+
+```fa:BTN_OPEN_TICKET_STAFF
+باز کردن تیکت
+```
+
+```fa:TICKET_STATUS_OPEN
+منتظر پاسخ پشتیبانی
+```
+
+```fa:TICKET_STATUS_ANSWERED
+پاسخ داده شد
+```
+
+```fa:TICKET_STATUS_CLOSED
+بسته شد
+```
+
+```fa:CATEGORY_REQUEST
+دربارهٔ یکی از درخواست‌هایم
+```
+
+```fa:CATEGORY_BOT
+مشکل در کار با ربات
+```
+
+```fa:CATEGORY_PRIVACY
+حریم خصوصی و اطلاعات من
+```
+
+```fa:CATEGORY_OTHER
+موضوع دیگر
+```
+
+```fa:BTN_SUPPORT
+پشتیبانی
+```
+
+```fa:SUPPORT_HOME
+پشتیبانی
+
+برای پرسش دربارهٔ ربات، یکی از درخواست‌هایتان یا حریم خصوصی پیام بفرستید. پاسخ در همین ربات می‌آید.
+زمان پاسخ را از پیش نمی‌توانیم بگوییم.
+
+این بخش برای مشاورهٔ حقوقی نیست.
+```
+
+```fa:SUPPORT_HOME_TICKETS
+تیکت‌های شما در زیر آمده است.
+```
+
+```fa:SUPPORT_TICKET_BUTTON
+تیکت {code}، {status}
+```
+
+```fa:BTN_NEW_TICKET
+پیام تازه به پشتیبانی
+```
+
+```fa:SUPPORT_CATEGORY_PROMPT
+پیام به پشتیبانی
+مرحلهٔ ۱ از ۳
+
+موضوع پیام چیست؟
+```
+
+```fa:SUPPORT_PICK_REQUEST
+پیام به پشتیبانی
+مرحلهٔ ۱ از ۳
+
+دربارهٔ کدام درخواست است؟
+```
+
+```fa:SUPPORT_REQUEST_BUTTON
+درخواست {code}، {status}
+```
+
+```fa:SUPPORT_NO_REQUESTS_TOAST
+هنوز درخواستی ثبت نکرده‌اید. موضوع دیگری را انتخاب کنید.
+```
+
+```fa:SUPPORT_MESSAGE_PROMPT
+پیام به پشتیبانی
+مرحلهٔ ۲ از ۳
+موضوع: {category}
+
+پیامتان را بنویسید. اگر لازم است، تا ۳ فایل (PDF، JPEG یا PNG) هم بفرستید.
+```
+
+```fa:SUPPORT_DRAFT_CURRENT
+متن تا اینجا:
+{text}
+
+فایل‌ها: {files}
+```
+
+```fa:SUPPORT_TEXT_SAVED
+متن ذخیره شد.
+```
+
+```fa:SUPPORT_FILE_RECEIVED
+فایل دریافت شد.
+```
+
+```fa:SUPPORT_FILE_LIMIT
+این فایل ذخیره نشد. هر پیام حداکثر ۳ فایل دارد.
+```
+
+```fa:SUPPORT_TEXT_NEEDED_TOAST
+اول متن پیام را بنویسید.
+```
+
+```fa:SUPPORT_REVIEW
+پیام به پشتیبانی
+مرحلهٔ ۳ از ۳
+
+موضوع: {category}
+درخواست مرتبط: {request}
+فایل‌ها: {files}
+
+متن:
+{text}
+```
+
+```fa:BTN_SEND_TICKET
+فرستادن به پشتیبانی
+```
+
+```fa:SUPPORT_SENT
+پیام شما به پشتیبانی رسید.
+
+کد تیکت:
+<code>{code}</code>
+
+پاسخ در همین ربات می‌آید. تیکت را از بخش «پشتیبانی» هم می‌بینید.
+```
+
+```fa:SUPPORT_TOO_MANY_OPEN
+اکنون ۳ تیکت باز دارید. پیش از تیکت تازه، در یکی از همان تیکت‌ها پیام بفرستید یا یکی را ببندید.
+```
+
+```fa:SUPPORT_TICKET
+تیکت پشتیبانی
+
+کد تیکت:
+<code>{code}</code>
+
+موضوع: {category}
+درخواست مرتبط: {request}
+وضعیت: {status}
+```
+
+```fa:TICKET_MESSAGE_YOU
+شما، {date}:
+{text}
+```
+
+```fa:TICKET_MESSAGE_SUPPORT
+پشتیبانی، {date}:
+{text}
+```
+
+```fa:BTN_TICKET_ADD
+فرستادن پیام در این تیکت
+```
+
+```fa:BTN_TICKET_CLOSE_MINE
+بستن تیکت
+```
+
+```fa:SUPPORT_REPLY_PROMPT
+پیام تازه در تیکت
+
+متن را بنویسید. اگر لازم است، تا ۳ فایل هم بفرستید.
+```
+
+```fa:SUPPORT_REPLY_SENT
+پیام شما در تیکت ثبت شد.
+
+کد تیکت:
+<code>{code}</code>
+```
+
+```fa:SUPPORT_TICKET_FULL
+این تیکت به سقف ۳۰ پیام رسیده است. برای ادامه، یک تیکت تازه بفرستید.
+```
+
+```fa:SUPPORT_TICKET_CLOSED_TOAST
+این تیکت بسته شده است. پیام تازه را در تیکت تازه بفرستید.
+```
+
+```fa:SUPPORT_NOT_FOUND_TOAST
+این تیکت پیدا نشد.
+```
+
+```fa:SUPPORT_CLOSE_CONFIRM
+این تیکت بسته شود؟
+
+اگر باز هم پرسشی داشته باشید، تیکت تازه می‌فرستید.
+```
+
+```fa:SUPPORT_CLOSED_BY_YOU
+تیکت بسته شد.
+
+کد تیکت:
+<code>{code}</code>
+```
+
+```fa:SUPPORT_REPLY_NOTICE
+پاسخ پشتیبانی رسید.
+
+کد تیکت:
+<code>{code}</code>
+
+{text}
+```
+
+```fa:BTN_OPEN_TICKET
+دیدن تیکت
+```
+
+```fa:SUPPORT_CLOSED_NOTICE
+پشتیبانی این تیکت را بست.
+
+کد تیکت:
+<code>{code}</code>
+
+اگر باز هم پرسشی دارید، تیکت تازه بفرستید.
+```
+
+```fa:LICENCE_EXPIRING_OWNER
+پایان اعتبار پروانهٔ یک وکیل نزدیک است.
+
+وکیل: {name}
+پایان اعتبار: {date}
+روزهای باقی‌مانده: {days}
+
+پس از این تاریخ، خدمت‌های این وکیل درخواست تازه نمی‌گیرند و پیشنهاد هزینه ثبت نمی‌شود. برای تمدید، پروانهٔ تازه را با فرمان add-licence ثبت و در پنل تأیید کنید.
+```
+
+```fa:BOT_WAS_DOWN_OWNER
+ربات مدتی خاموش بود و دوباره کار می‌کند.
+
+آخرین نشانهٔ کار: {since}
+شروع دوباره: {until}
+```
+
+```fa:BOT_UPDATES_MAYBE_LOST
+تلگرام پیام‌های رسیده را حداکثر ۲۴ ساعت نگه می‌دارد؛ ممکن است پیام‌هایی از این مدت به ربات نرسیده باشد.
+```
+
+## ماشین وضعیت درخواست خدمت (ردیف‌های ۱ تا ۹ پیاده‌سازی‌شده در برش ۲ و ۳؛ ۱۰ تا ۱۶ طراحی برش ۴)
 
 وضعیت‌های ماندگار در `service_requests.status`: `pending_review`, `needs_information`, `awaiting_customer_acceptance`, `awaiting_agreement`, `awaiting_payment`, `in_progress`, `delivered`, `closed`، و پایانی‌ها: `rejected`, `cancelled`, `quote_rejected`, `quote_expired`, `cancelled_by_office`.
 پیش‌نویس (`draft`) در `form_drafts` است، نه در این جدول.
@@ -1686,13 +2663,13 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | 7 | `awaiting_customer_acceptance` | `quote_rejected` | مراجع | کلیک رد + تأیید | به کارکنان |
 | 8 | `awaiting_customer_acceptance` | `quote_expired` | سیستم (worker) | `now > expires_at` | به مراجع و کارکنان |
 | 9 | `quote_expired` | `awaiting_customer_acceptance` | ADMIN وکیلِ همان خدمت | پیشنهاد تازه با شرایط ردیف ۴ | به مراجع |
-| 10 | `pending_review` / `needs_information` / `awaiting_customer_acceptance` | `cancelled` | مراجع | پیش از پذیرش پیشنهاد؛ تأیید لغو | به کارکنان؛ تأیید به مراجع |
-| 11 | `awaiting_agreement` | `awaiting_payment` | ADMIN یا OPERATOR | امضای قرارداد بیرون ربات ثبت شد (تاریخ، مرجع) | به مراجع |
-| 12 | `awaiting_agreement` | `in_progress` | ADMIN | قرارداد ثبت شد و طبق قرارداد پرداخت پیش از شروع لازم نیست (با ذکر دلیل) | به مراجع |
-| 13 | `awaiting_payment` | `in_progress` | ADMIN یا OWNER | پرداخت از مسیر مستقل تأیید و مرجع آن ثبت شد؛ عکس رسید به‌تنهایی کافی نیست | به مراجع |
-| 14 | `in_progress` | `delivered` | ADMIN وکیلِ همان خدمت | خروجی (فایل یا یادداشت) ثبت شد | به مراجع: نتیجه (پیام جدید) |
-| 15 | `delivered` | `closed` | ADMIN | پایان کار تأیید شد | به مراجع |
-| 16 | `awaiting_agreement` / `awaiting_payment` / `in_progress` | `cancelled_by_office` | ADMIN | دلیل الزامی (انصراف یکی از طرفین بعد از پذیرش) — ASSUMPTION | به مراجع |
+| 10 | `pending_review` / `needs_information` / `awaiting_customer_acceptance` / `quote_expired` | `cancelled` | مراجع (فقط مالک درخواست) | پیش از پذیرش پیشنهاد؛ تأیید لغو؛ پرسش و پیشنهاد باز بسته می‌شوند | به کارکنان؛ تأیید به مراجع |
+| 11 | `awaiting_agreement` | `awaiting_payment` | وکیل خدمت یا OWNER | قرارداد با تاریخ امضا ثبت شد (`agreements`) و طبق آن پرداخت پیش از شروع لازم است | به مراجع |
+| 12 | `awaiting_agreement` | `in_progress` | وکیل خدمت یا OWNER | قرارداد ثبت شد و طبق آن پرداخت پیش از شروع لازم نیست | به مراجع |
+| 13 | `awaiting_payment` | `in_progress` | وکیل خدمت یا OWNER | دریافت در حساب یا دفتر مالی دیده و شمارهٔ مرجع ثبت شد (`payments`)؛ عکس رسید به‌تنهایی کافی نیست | به مراجع |
+| 14 | `in_progress` | `delivered` | وکیل خدمت | یادداشت نتیجه (و تا ۵ فایل) ثبت شد (`deliveries`) | به مراجع: نتیجه (پیام جدید) |
+| 15 | `delivered` | `closed` | وکیل خدمت | پایان کار تأیید شد | به مراجع |
+| 16 | `awaiting_agreement` / `awaiting_payment` / `in_progress` | `cancelled_by_office` | وکیل خدمت یا OWNER | دلیل از فهرست `STOP_REASON_*` (`reason_code` در رویداد) | به مراجع |
 
 وضعیت‌های گذرای R3 (`submitted`, `quoted`, `accepted_quote`, `agreement_signed`, `payment_verified`, `ready_for_delivery`) به‌جای وضعیت، رویداد ثبت‌شده در تاریخچه‌اند (`request.submitted`, `quote.issued`, `quote.accepted`, `agreement.executed`, `payment.verified`). `on_hold` و `disputed` به backlog می‌روند.
 
