@@ -108,6 +108,7 @@ class TicketView:
     files: Sequence[Attachment]
     assignee: StaffMember | None
     can_refer: bool = False
+    undelivered: int = 0  # staff view only: notices that did not reach the customer
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,7 @@ class Support:
             files=await repo.files(session, ticket.id),
             assignee=assignee,
             can_refer=can_refer,
+            undelivered=0 if member is None else await repo.undelivered(session, ticket),
         )
 
     # Customer: reading
@@ -498,8 +500,12 @@ class Support:
                 ticket_id=ticket.id,
                 sender_type="customer",
                 body_enc=self._cipher.encrypt_text(text, body_context(ticket.id)),
+                idempotency_key=f"input:{state.id}",
             ),
         )
+        if message is None:  # this draft was already sent
+            await session.commit()
+            return NotFound()
         await repo.attach_unsent_files(session, ticket.id, message.id)
         await repo.update_ticket(session, ticket.id, status="open")
         await self._inputs.remove(session, state)
@@ -692,16 +698,23 @@ class Support:
         return state
 
     async def answer(
-        self, session: AsyncSession, member: StaffMember, ticket_id: int, text: str
+        self, session: AsyncSession, member: StaffMember, input_id: int
     ) -> Sent | Closed | NotFound | Stale:
-        """A staff reply: → answered; the customer gets it as a notice. An unassigned ticket
-        is assigned to whoever answers."""
-        text = text.strip()
-        if not MIN_STAFF_TEXT <= len(text) <= MAX_TEXT:
+        """Send the staff reply drafted in this input: → answered; the customer gets it as a
+        notice. An unassigned ticket is assigned to whoever answers. The input is locked and
+        removed in the same transaction and the message carries input:{id} as a unique key,
+        so a double tap or a redelivered update sends once (verifier slice 4, F-1)."""
+        state = await self._inputs.owned(session, member.user_id, input_id, lock=True)
+        if state is None or state.kind != TICKET_ANSWER or state.target_id is None:
             await session.commit()
             return Stale()
-        ticket = await self._visible(session, member, ticket_id, lock=True)
+        text = str(state.data.get("text", "")).strip()
+        if state.step != 2 or not MIN_STAFF_TEXT <= len(text) <= MAX_TEXT:
+            await session.commit()
+            return Stale()
+        ticket = await self._visible(session, member, state.target_id, lock=True)
         if ticket is None:
+            await self._inputs.remove(session, state)
             await session.commit()
             return NotFound()
         if ticket.status == "closed":
@@ -714,10 +727,15 @@ class Support:
                 sender_type="staff",
                 sender_staff_id=member.id,
                 body_enc=self._cipher.encrypt_text(text, body_context(ticket.id)),
+                idempotency_key=f"input:{state.id}",
             ),
         )
+        await self._inputs.remove(session, state)
+        if message is None:
+            await session.commit()
+            return Stale()
         changes: dict[str, object] = {"status": "answered"}
-        if ticket.assigned_staff_id is None:
+        if not await self._has_active_assignee(session, ticket):
             changes["assigned_staff_id"] = member.id
         await repo.update_ticket(session, ticket.id, **changes)
         await notifications.enqueue(
@@ -732,6 +750,14 @@ class Support:
         log_event(logger, "ticket.answered", staff_id=member.id, ticket_id=ticket.id)
         return Sent(ticket)
 
+    async def _has_active_assignee(self, session: AsyncSession, ticket: SupportTicket) -> bool:
+        """A ticket whose assignee was deactivated can be taken again (verifier slice 4,
+        F-10)."""
+        if ticket.assigned_staff_id is None:
+            return False
+        assignee = await staff_repo.get(session, ticket.assigned_staff_id)
+        return assignee is not None and assignee.is_active
+
     async def take(
         self, session: AsyncSession, member: StaffMember, ticket_id: int
     ) -> Sent | NotFound | Stale:
@@ -739,7 +765,7 @@ class Support:
         if ticket is None:
             await session.commit()
             return NotFound()
-        if ticket.status == "closed" or ticket.assigned_staff_id is not None:
+        if ticket.status == "closed" or await self._has_active_assignee(session, ticket):
             await session.commit()
             return Stale()
         await repo.update_ticket(session, ticket.id, assigned_staff_id=member.id)

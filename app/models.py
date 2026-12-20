@@ -708,6 +708,9 @@ class SupportMessage(Base):
         ForeignKey("staff_members.id", ondelete="RESTRICT")
     )
     body_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    # input:{pending_input_id}: the draft a message was sent from. A second send of the same
+    # draft (a double tap, a redelivered update) is refused here (verifier slice 4, F-1).
+    idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     created_at: Mapped[datetime] = _now()
 
 

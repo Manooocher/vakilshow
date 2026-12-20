@@ -1,6 +1,9 @@
 """Support tickets (docs/ux/flows.md, برش ۴, ش۱-ش۱۴ and ت۱-ت۱۲): one person sees only
 their own tickets; staff see them by role; every message is encrypted; limits hold."""
 
+import asyncio
+
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendDocument, SendMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -21,7 +24,10 @@ from app.models import (
     SupportMessage,
     SupportTicket,
 )
+from app.services import heartbeat
+from app.services import staff as staff_service
 from app.services import support as support_service
+from app.services.container import AppServices
 from app.services.support import body_context
 from app.texts import fa
 from tests.case_helpers import (
@@ -99,14 +105,20 @@ async def test_new_ticket_steps_encryption_and_staff_notice(
     assert (tg.last_screen().text or "").startswith(fa.SUPPORT_FILE_LIMIT)
     await tap(tg, CUSTOMER, fa.BTN_CONTINUE)
     assert tg.last_screen().text == fa.SUPPORT_REVIEW.format(
-        category=fa.CATEGORY_BOT, request=fa.TICKET_NO_REQUEST, files="۳", text=MESSAGE
+        category=fa.CATEGORY_BOT, request=fa.TICKET_NO_REQUEST_LINE, files="۳", text=MESSAGE
     )
     send = buttons(last_inline(tg).reply_markup)[fa.BTN_SEND_TICKET]
     await tg.press(CUSTOMER, send)
     await tg.press(CUSTOMER, send)  # a double tap
     [ticket] = await tickets(session)
     assert tg.texts()[-1] == fa.SUPPORT_HOME + "\n\n" + fa.SUPPORT_HOME_TICKETS
-    assert fa.SUPPORT_SENT.format(code=ticket.ticket_code) in tg.texts()
+    [code_message] = [
+        m
+        for m in tg.of_type(SendMessage)
+        if m.text == fa.SUPPORT_SENT.format(code=ticket.ticket_code)
+    ]
+    assert labels(code_message.reply_markup) == [fa.BTN_SUPPORT, fa.BTN_MAIN_MENU]
+    assert fa.SUPPORT_SENT_NOTE in tg.texts(), "the review screen points to the new message"
     assert ticket.status == "open"
     assert ticket.ticket_code.startswith("S-")
     [message] = await rows(session, SupportMessage)
@@ -177,7 +189,12 @@ async def test_open_ticket_and_message_limits(tg: FakeTelegram, session: AsyncSe
     ticket = (await tickets(session))[0]
     for i in range(support_service.MAX_MESSAGES - 1):
         session.add(
-            SupportMessage(ticket_id=ticket.id, sender_type="customer", body_enc=b"x" * (i + 1))
+            SupportMessage(
+                ticket_id=ticket.id,
+                sender_type="customer",
+                body_enc=b"x" * (i + 1),
+                idempotency_key=f"test:{i}",
+            )
         )
     await session.commit()
     await tg.press(CUSTOMER, TicketButton(ticket_id=ticket.id, act=TicketAct.REPLY).pack())
@@ -307,7 +324,7 @@ async def test_who_sees_which_ticket_and_referral_to_the_lawyer(
     for telegram_id in (LAWYER_TG, EDITOR_TG):
         await tg.press(telegram_id, ticket_screen(ticket.id))
         await tg.press(telegram_id, s(StaffAct.TICKET_REPLY, ticket.id))
-    assert tg.toasts()[:2] == [fa.STAFF_NOT_FOUND_TOAST] * 2
+    assert tg.toasts()[:2] == [fa.TICKET_NOT_FOUND_STAFF_TOAST] * 2
     assert not any(MESSAGE in t for t in tg.texts())
 
     await tg.press(OWNER_TG, ticket_screen(ticket.id))
@@ -323,7 +340,7 @@ async def test_who_sees_which_ticket_and_referral_to_the_lawyer(
     assert MESSAGE in (tg.last_screen().text or "")
     assert fa.BTN_TICKET_REFER not in labels(tg.last_screen().reply_markup)
     await tg.press(LAWYER_TG, ticket_screen(other.id))
-    assert tg.toasts()[-1] == fa.STAFF_NOT_FOUND_TOAST, "only referred tickets"
+    assert tg.toasts()[-1] == fa.TICKET_NOT_FOUND_STAFF_TOAST, "only referred tickets"
     await tg.press(OWNER_TG, ticket_screen(other.id))
     tg.clear()
     await tg.press(OWNER_TG, s(StaffAct.TICKET_REFER, other.id))
@@ -361,3 +378,93 @@ async def test_changing_the_category_many_times_keeps_one_draft(
         await tap(tg, CUSTOMER, fa.BTN_BACK)
     [draft] = await tickets(session)
     assert (draft.status, draft.category) == ("draft", "other")
+
+
+async def test_concurrent_taps_on_send_answer_store_one_reply(
+    tg: FakeTelegram,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """verifier slice 4, F-1: polling runs updates as concurrent tasks, so a double tap
+    arrives at the same time; the reply is stored and announced once."""
+    await staff(session, OPERATOR_TG, "OPERATOR")
+    await open_ticket(tg)
+    [ticket] = await tickets(session)
+    await tg.press(OPERATOR_TG, s(StaffAct.TICKET_REPLY, ticket.id))
+    await tg.send_text(OPERATOR_TG, ANSWER)
+    send = buttons(last_inline(tg).reply_markup)[fa.BTN_SEND_TICKET_ANSWER]
+    await asyncio.gather(*(tg.press(OPERATOR_TG, send) for _ in range(3)))
+    staff_messages = [m for m in await rows(session, SupportMessage) if m.sender_type == "staff"]
+    assert len(staff_messages) == 1
+    assert len(await notices(session, "support_reply")) == 1
+
+
+async def test_a_redelivered_send_after_the_reply_was_stored_does_nothing(
+    tg: FakeTelegram,
+    session: AsyncSession,
+    services: AppServices,
+) -> None:
+    """The handler committed the reply and then failed before answering Telegram, which
+    delivers the same tap again."""
+    operator = await staff(session, OPERATOR_TG, "OPERATOR")
+    await open_ticket(tg)
+    [ticket] = await tickets(session)
+    await tg.press(OPERATOR_TG, s(StaffAct.TICKET_REPLY, ticket.id))
+    await tg.send_text(OPERATOR_TG, ANSWER)
+    send = buttons(last_inline(tg).reply_markup)[fa.BTN_SEND_TICKET_ANSWER]
+    input_id = InputButton.unpack(send).input_id
+    outcome = await services.support.answer(session, operator, input_id)
+    assert isinstance(outcome, support_service.Sent)
+    tg.clear()
+    await tg.press(OPERATOR_TG, send)
+    assert tg.toasts() == [fa.STAFF_STALE_TOAST]
+    again = await services.support.answer(session, operator, input_id)
+    assert isinstance(again, support_service.Stale)
+    staff_messages = [m for m in await rows(session, SupportMessage) if m.sender_type == "staff"]
+    assert len(staff_messages) == 1
+
+
+async def test_a_ticket_left_with_a_removed_lawyer_can_be_taken_and_failures_are_shown(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """verifier slice 4, F-10 and F-5."""
+    await make_service()
+    operator = await staff(session, OPERATOR_TG, "OPERATOR")
+    boss = await owner(session)
+    the_lawyer = await lawyer(session)
+    request = await submitted(tg, session)
+    await tg.press(CUSTOMER, Nav(screen=Screen.SUPPORT).pack())
+    await tap(tg, CUSTOMER, fa.BTN_NEW_TICKET)
+    await tap(tg, CUSTOMER, fa.CATEGORY_REQUEST)
+    choices = labels(last_inline(tg).reply_markup)
+    await tap(tg, CUSTOMER, next(c for c in choices if request.tracking_code in c))
+    await tg.send_text(CUSTOMER, MESSAGE)
+    await tap(tg, CUSTOMER, fa.BTN_CONTINUE)
+    await tap(tg, CUSTOMER, fa.BTN_SEND_TICKET)
+    [ticket] = [t for t in await tickets(session) if t.status == "open"]
+    await tg.press(OPERATOR_TG, s(StaffAct.TICKET_REFER_YES, ticket.id))
+    assert (await tickets(session))[0].assigned_staff_id == the_lawyer.id
+    assert await staff_service.deactivate(session, boss, the_lawyer.id, heartbeat.now_utc())
+
+    await tg.press(OPERATOR_TG, ticket_screen(ticket.id))
+    assert fa.BTN_TICKET_TAKE in labels(tg.last_screen().reply_markup)
+    await tg.press(OPERATOR_TG, s(StaffAct.TICKET_TAKE, ticket.id))
+    assert (await tickets(session))[0].assigned_staff_id == operator.id
+
+    await run_worker(tg, sessionmaker, cipher)  # earlier notices
+    await tg.press(OPERATOR_TG, s(StaffAct.TICKET_REPLY, ticket.id))
+    await tg.send_text(OPERATOR_TG, ANSWER)
+    await tap(tg, OPERATOR_TG, fa.BTN_SEND_TICKET_ANSWER)
+    tg.session.failures[SendMessage] = TelegramForbiddenError(
+        method=SendMessage(chat_id=1, text="x"), message="Forbidden: bot was blocked by the user"
+    )
+    await run_worker(tg, sessionmaker, cipher)
+    [reply] = await notices(session, "support_reply")
+    assert reply.status == "undeliverable"
+    await tg.press(OPERATOR_TG, ticket_screen(ticket.id))
+    assert fa.CASE_UNDELIVERED.format(n="۱") in (tg.last_screen().text or "")

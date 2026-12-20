@@ -170,7 +170,7 @@ def review(view: Draft) -> Rendered:
     text = fit(
         lambda v: fa.SUPPORT_REVIEW.format(
             category=CATEGORY_LABELS[view.category],
-            request=escape(view.request_code or fa.TICKET_NO_REQUEST),
+            request=request_line(view.request_code),
             files=fa_digits(view.files),
             text=escape(v["text"]),
         ),
@@ -182,6 +182,13 @@ def review(view: Draft) -> Rendered:
         [_in(fa.BTN_BACK, view.input_id, InputAct.BACK)],
         [_in(fa.BTN_CANCEL, view.input_id, InputAct.CANCEL)],
     )
+
+
+def request_line(code: str | None) -> str:
+    """The ticket's request, its code alone on a line so one tap copies it."""
+    if code is None:
+        return fa.TICKET_NO_REQUEST_LINE
+    return fa.TICKET_REQUEST_LINE.format(code=escape(code))
 
 
 def sent(ticket: SupportTicket, *, reply: bool) -> Rendered:
@@ -197,7 +204,7 @@ def ticket(view: TicketView) -> Rendered:
         head = fa.SUPPORT_TICKET.format(
             code=escape(t.ticket_code),
             category=CATEGORY_LABELS[t.category],
-            request=escape(view.request_code or fa.TICKET_NO_REQUEST),
+            request=request_line(view.request_code),
             status=TICKET_STATUS.get(t.status, ""),
         )
         return "\n\n".join([head, *_messages(view.messages, v, staff=False)])
@@ -271,12 +278,14 @@ def staff_ticket(view: TicketView, member: StaffMember) -> Rendered:
         head = fa.STAFF_TICKET.format(
             code=escape(t.ticket_code),
             category=CATEGORY_LABELS[t.category],
-            request=escape(view.request_code or fa.TICKET_NO_REQUEST),
+            request=request_line(view.request_code),
             status=TICKET_STATUS.get(t.status, ""),
             assignee=assignee,
             created=jalali_datetime(t.created_at),
         )
         parts = [head, *_messages(view.messages, v, staff=True)]
+        if view.undelivered:
+            parts.append(fa.CASE_UNDELIVERED.format(n=fa_digits(view.undelivered)))
         if view.files:
             parts.append(fa.TICKET_FILES.format(n=fa_digits(len(view.files))))
         parts.append(fa.CASE_AUTO_DELETE)
@@ -290,7 +299,7 @@ def staff_ticket(view: TicketView, member: StaffMember) -> Rendered:
     rows = [files[i : i + 4] for i in range(0, len(files), 4)]
     if t.status != "closed":
         rows.append([_s(fa.BTN_TICKET_REPLY, StaffAct.TICKET_REPLY, t.id)])
-        if view.assignee is None:
+        if view.assignee is None or not view.assignee.is_active:
             rows.append([_s(fa.BTN_TICKET_TAKE, StaffAct.TICKET_TAKE, t.id)])
         if view.can_refer:
             rows.append([_s(fa.BTN_TICKET_REFER, StaffAct.TICKET_REFER, t.id)])

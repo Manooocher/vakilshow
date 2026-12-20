@@ -4,11 +4,12 @@
 from collections.abc import Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Attachment, StaffMember, SupportMessage, SupportTicket
+from app.models import Attachment, Notification, StaffMember, SupportMessage, SupportTicket
+from app.repositories.cases import OBSOLETE
 
 LIST_LIMIT = 20
 OPEN_STATUSES = ("open", "answered")
@@ -115,10 +116,24 @@ async def update_ticket(session: AsyncSession, ticket_id: int, **values: object)
     )
 
 
-async def add_message(session: AsyncSession, message: SupportMessage) -> SupportMessage:
-    session.add(message)
-    await session.flush()
-    return message
+async def add_message(session: AsyncSession, message: SupportMessage) -> SupportMessage | None:
+    """The new message, or None if one with the same idempotency key already exists."""
+    stmt = (
+        insert(SupportMessage)
+        .values(
+            ticket_id=message.ticket_id,
+            sender_type=message.sender_type,
+            sender_staff_id=message.sender_staff_id,
+            body_enc=message.body_enc,
+            idempotency_key=message.idempotency_key,
+        )
+        .on_conflict_do_nothing(index_elements=[SupportMessage.idempotency_key])
+        .returning(SupportMessage.id)
+    )
+    message_id = await session.scalar(stmt)
+    if message_id is None:
+        return None
+    return await session.get(SupportMessage, message_id)
 
 
 async def message(session: AsyncSession, message_id: int) -> SupportMessage | None:
@@ -221,3 +236,25 @@ async def touch(session: AsyncSession, ticket_id: int, now: datetime) -> None:
     await session.execute(
         update(SupportTicket).where(SupportTicket.id == ticket_id).values(updated_at=now)
     )
+
+
+async def undelivered(session: AsyncSession, ticket: SupportTicket) -> int:
+    """Support replies and the closing notice of this ticket that did not reach the customer
+    (verifier slice 4, F-5)."""
+    message_ids = select(SupportMessage.id).where(SupportMessage.ticket_id == ticket.id)
+    stmt = (
+        select(func.count())
+        .select_from(Notification)
+        .where(
+            Notification.recipient_user_id == ticket.user_id,
+            Notification.status.in_(["failed", "undeliverable"]),
+            Notification.last_error.is_distinct_from(OBSOLETE),
+            or_(
+                (Notification.template_key == "support_reply")
+                & Notification.params["message_id"].as_integer().in_(message_ids),
+                (Notification.template_key == "support_closed")
+                & (Notification.params["ticket_id"].as_integer() == ticket.id),
+            ),
+        )
+    )
+    return int((await session.scalar(stmt)) or 0)

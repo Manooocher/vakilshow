@@ -859,11 +859,7 @@ async def _ticket_answer_button(
             callback, bot, session, services, member, ticket_id, fa.STAFF_STALE_TOAST
         )
         return
-    outcome = await services.support.answer(session, member, ticket_id, state.data.get("text", ""))
-    current = await services.inputs.owned(session, member.user_id, state.id)
-    if current is not None and not isinstance(outcome, support_service.Closed):
-        await services.inputs.remove(session, current)
-    await session.commit()
+    outcome = await services.support.answer(session, member, state.id)
     if isinstance(outcome, support_service.Sent):
         await callback.answer()
         await protected.show(callback, bot, session, cs.done(fa.TICKET_ANSWER_SENT))
@@ -875,8 +871,10 @@ async def _ticket_answer_button(
         await _show_ticket(
             callback, bot, session, services, member, ticket_id, fa.TICKET_CLOSED_STAFF_TOAST
         )
+    elif isinstance(outcome, support_service.Stale):
+        await callback.answer(fa.STAFF_STALE_TOAST)
     else:
-        await callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
 
 
 async def _show_ticket(
