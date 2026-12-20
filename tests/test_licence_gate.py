@@ -408,3 +408,27 @@ async def test_ordinary_service_texts_pass_the_folded_ban(session: AsyncSession)
         .values(description="بررسی قرارداد؛ دادخواست تنظیم نمی‌شود و تنظیم قرارداد هم نه.")
     )
     await session.commit()
+
+
+async def test_a_verified_licence_keeps_its_facts(
+    make_service: MakeService, session: AsyncSession
+) -> None:
+    """Verifier F6: a later date or another lawyer needs a new licence and verification."""
+    await make_service()
+    licence_id = (await rows(session, ProviderLicence))[0].id
+    other_id = (await new_lawyer(session)).id
+    for change in (
+        {"valid_until": date(2099, 1, 1)},
+        {"provider_id": other_id},
+        {"licence_number": "9999"},
+        {"issuing_body": "مرجع دیگر"},
+    ):
+        with pytest.raises(IntegrityError, match="a verified licence does not change"):
+            await session.execute(
+                update(ProviderLicence).where(ProviderLicence.id == licence_id).values(**change)
+            )
+        await session.rollback()
+    await session.execute(
+        update(ProviderLicence).where(ProviderLicence.id == licence_id).values(status="revoked")
+    )
+    await session.commit()

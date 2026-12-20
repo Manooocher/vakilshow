@@ -352,19 +352,28 @@ ATTACHMENT_MIME_TYPES = ("application/pdf", "image/jpeg", "image/png")
 class Attachment(Base):
     """An uploaded document. The file on disk and its original name are encrypted.
 
-    It belongs to a draft until submission and to the request afterwards: exactly one of
-    draft_id and request_id is set. Files sent in answer to an office question also carry
-    information_request_id.
+    It belongs to a draft until submission and to the request afterwards, or to a support
+    ticket: exactly one of draft_id, request_id and ticket_id is set. Files sent in answer to
+    an office question also carry information_request_id; result files carry delivery_id;
+    ticket files carry support_message_id once their message is sent.
+
+    status 'pending' is a file not yet sent (an answer, a result or a ticket message still
+    being written): staff and customers see only 'accepted' files.
     """
 
     __tablename__ = "attachments"
     __table_args__ = (
         UniqueConstraint("draft_id", "telegram_file_unique_id"),
         UniqueConstraint("request_id", "telegram_file_unique_id"),
-        CheckConstraint("(draft_id IS NULL) <> (request_id IS NULL)", name="one_parent"),
+        UniqueConstraint("ticket_id", "telegram_file_unique_id"),
+        CheckConstraint("num_nonnulls(draft_id, request_id, ticket_id) = 1", name="one_parent"),
+        CheckConstraint("delivery_id IS NULL OR request_id IS NOT NULL", name="delivery_parent"),
+        CheckConstraint(
+            "support_message_id IS NULL OR ticket_id IS NOT NULL", name="message_parent"
+        ),
         CheckConstraint("uploaded_by IN ('customer', 'staff')", name="uploaded_by"),
         CheckConstraint(
-            "status IN ('quarantine', 'accepted', 'rejected', 'deleted')", name="status"
+            "status IN ('quarantine', 'pending', 'accepted', 'rejected', 'deleted')", name="status"
         ),
         CheckConstraint(
             "mime_type IN ('application/pdf', 'image/jpeg', 'image/png')", name="mime_type"
@@ -381,6 +390,15 @@ class Attachment(Base):
     )
     information_request_id: Mapped[int | None] = mapped_column(
         ForeignKey("information_requests.id", ondelete="RESTRICT"), index=True
+    )
+    delivery_id: Mapped[int | None] = mapped_column(
+        ForeignKey("deliveries.id", ondelete="RESTRICT"), index=True
+    )
+    ticket_id: Mapped[int | None] = mapped_column(
+        ForeignKey("support_tickets.id", ondelete="RESTRICT"), index=True
+    )
+    support_message_id: Mapped[int | None] = mapped_column(
+        ForeignKey("support_messages.id", ondelete="RESTRICT"), index=True
     )
     owner_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -432,7 +450,19 @@ class StaffInvite(Base):
     used_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
-INPUT_KINDS = ("question", "quote", "search", "answer", "phone")
+INPUT_KINDS = (
+    "question",
+    "quote",
+    "search",
+    "answer",
+    "phone",
+    "agreement",
+    "payment",
+    "delivery",
+    "ticket",
+    "ticket_reply",
+    "ticket_answer",
+)
 
 
 class PendingInput(Base):
@@ -444,7 +474,11 @@ class PendingInput(Base):
 
     __tablename__ = "pending_inputs"
     __table_args__ = (
-        CheckConstraint("kind IN ('question', 'quote', 'search', 'answer', 'phone')", name="kind"),
+        CheckConstraint(
+            "kind IN ('question', 'quote', 'search', 'answer', 'phone', 'agreement', 'payment',"
+            " 'delivery', 'ticket', 'ticket_reply', 'ticket_answer')",
+            name="kind",
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -539,6 +573,141 @@ class ContactDetail(Base):
         ForeignKey("consent_records.id", ondelete="RESTRICT"), nullable=False
     )
     phone_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = _now()
+
+
+class Agreement(Base):
+    """The contract with the lawyer was signed outside the bot (ERD: agreements). One per
+    request. payment_first decides the next state: awaiting_payment or in_progress."""
+
+    __tablename__ = "agreements"
+    __table_args__ = (CheckConstraint("status IN ('signed', 'cancelled')", name="status"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    quote_id: Mapped[int] = mapped_column(
+        ForeignKey("quotes.id", ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="signed")
+    signed_on: Mapped[date] = mapped_column(Date, nullable=False)
+    payment_first: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    recorded_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    recorded_at: Mapped[datetime] = _now()
+
+
+class Payment(Base):
+    """Staff saw the fee arrive outside the bot (ERD: payments). The reference (a bank
+    tracking number or ledger entry) is encrypted. One verified payment per request."""
+
+    __tablename__ = "payments"
+    __table_args__ = (
+        CheckConstraint("status IN ('verified', 'cancelled')", name="status"),
+        Index(
+            "uq_payments_verified",
+            "request_id",
+            unique=True,
+            postgresql_where=text("status = 'verified'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="verified")
+    reference_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    verified_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    verified_at: Mapped[datetime] = _now()
+
+
+class Delivery(Base):
+    """The lawyer's result: a note and files. A draft (delivered_at NULL) while the lawyer
+    writes it; files attach to the draft as 'pending'. One per request."""
+
+    __tablename__ = "deliveries"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    request_id: Mapped[int] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), unique=True, nullable=False
+    )
+    note_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    created_by: Mapped[int] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = _now()
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+TICKET_STATUSES = ("draft", "open", "answered", "closed")
+TICKET_CATEGORIES = ("request", "bot", "privacy", "other")
+
+
+class SupportTicket(Base):
+    """A support conversation (BRIEF §17): code, category, status and who handles it.
+
+    'draft' while the person writes the first message (one per person, seen by nobody);
+    'open' waits for staff, 'answered' waits for the person, 'closed' takes no messages.
+    """
+
+    __tablename__ = "support_tickets"
+    __table_args__ = (
+        CheckConstraint("status IN ('draft', 'open', 'answered', 'closed')", name="status"),
+        CheckConstraint("category IN ('request', 'bot', 'privacy', 'other')", name="category"),
+        CheckConstraint("request_id IS NULL OR category = 'request'", name="request_category"),
+        Index(
+            "uq_support_tickets_draft",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'draft'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    ticket_code: Mapped[str] = mapped_column(String(16), unique=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_id: Mapped[int | None] = mapped_column(
+        ForeignKey("service_requests.id", ondelete="RESTRICT"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="draft")
+    assigned_staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    created_at: Mapped[datetime] = _now()
+    updated_at: Mapped[datetime] = _now()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SupportMessage(Base):
+    """One message in a ticket. The text is encrypted; files are attachments with
+    support_message_id."""
+
+    __tablename__ = "support_messages"
+    __table_args__ = (
+        CheckConstraint("sender_type IN ('customer', 'staff')", name="sender_type"),
+        CheckConstraint(
+            "(sender_type = 'staff') = (sender_staff_id IS NOT NULL)", name="staff_sender"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    ticket_id: Mapped[int] = mapped_column(
+        ForeignKey("support_tickets.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    sender_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    sender_staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
+    body_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     created_at: Mapped[datetime] = _now()
 
 

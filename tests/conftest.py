@@ -215,8 +215,18 @@ async def make_service(session: AsyncSession) -> MakeService:
         if licence is None:
             await session.execute(delete(ProviderLicence).where(ProviderLicence.id == record.id))
         elif active:
+            # Time passing: a verified licence that has since expired. The database refuses
+            # to change a verified licence's date (migration 0005), so the test switches the
+            # trigger off for this one update; production code never does.
+            await session.execute(
+                text("ALTER TABLE provider_licences DISABLE TRIGGER provider_licences_verifier")
+            )
             record.status = licence
             record.valid_until = today + timedelta(days=valid_days)
+            await session.flush()
+            await session.execute(
+                text("ALTER TABLE provider_licences ENABLE TRIGGER provider_licences_verifier")
+            )
         await session.commit()
         return service
 
