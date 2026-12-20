@@ -20,7 +20,8 @@ from app.bot.form_screens import MESSAGE_LIMIT, utf16_length
 from app.crypto import Cipher
 from app.models import ConsentRecord, FormDraft, ProviderLicence, RequestStatusEvent
 from app.services import intake as intake_module
-from app.services.intake import Intake, Step, draft_context, request_context
+from app.services.container import AppServices
+from app.services.intake import Step, draft_context, request_context
 from app.storage import FileStorage
 from app.texts import fa
 from tests.conftest import PDF_BYTES, MakeService, make_tg
@@ -165,13 +166,13 @@ def test_tracking_codes_use_unambiguous_characters() -> None:
 async def test_two_people_get_different_codes(
     sessionmaker: async_sessionmaker[AsyncSession],
     file_storage: FileStorage,
-    intake: Intake,
+    services: AppServices,
     make_service: MakeService,
     session: AsyncSession,
 ) -> None:
     await make_service()
-    await submit(make_tg(sessionmaker, file_storage, intake), 111)
-    await submit(make_tg(sessionmaker, file_storage, intake), 222)
+    await submit(make_tg(sessionmaker, file_storage, services), 111)
+    await submit(make_tg(sessionmaker, file_storage, services), 222)
     codes = [r.tracking_code for r in await requests(session)]
     assert len(codes) == 2
     assert len(set(codes)) == 2
@@ -479,16 +480,16 @@ async def test_unknown_command_is_not_saved_as_the_description(
 async def test_draft_survives_a_restart(
     sessionmaker: async_sessionmaker[AsyncSession],
     file_storage: FileStorage,
-    intake: Intake,
+    services: AppServices,
     make_service: MakeService,
 ) -> None:
     await make_service()
-    before = make_tg(sessionmaker, file_storage, intake)
+    before = make_tg(sessionmaker, file_storage, services)
     await open_form(before, 111)
     await press(before, 111, fa.ROLE_BUYER)
     await press(before, 111, fa.CONTRACT_SALE)
 
-    after = make_tg(sessionmaker, file_storage, intake)  # a new process, same database
+    after = make_tg(sessionmaker, file_storage, services)  # a new process, same database
     await after.press(111, Nav(screen=Screen.REQUEST).pack())
     text = screen(after).text or ""
     assert text.startswith("درخواست نیمه‌تمام")

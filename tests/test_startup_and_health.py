@@ -152,8 +152,34 @@ async def test_sample_service_and_lawyer_block_production(
     assert await legal_services.seed_sample(session, date.today()) is True
     assert await legal_services.seed_sample(session, date.today()) is False, "idempotent"
     problems = await production_problems(settings, session)
+    assert not any("sample legal service" in p for p in problems), "seeded inactive"
+    await activate_sample(session)
+    problems = await production_problems(settings, session)
     assert "1 sample legal service(s) are active" in problems
     assert "1 sample lawyer(s) provide an active service" in problems
+
+
+async def activate_sample(session: AsyncSession) -> None:
+    """What the OWNER does in the panel: link the sample lawyer to an ADMIN, verify the
+    licence, switch the service on (through the licence gate)."""
+    from app.models import Provider
+    from app.repositories import staff as staff_repo
+    from app.services import lawyers, legal_services
+    from tests.conftest import LAWYER_TG, OWNER_TG, get_staff
+
+    now = heartbeat.now_utc()
+    owner = await get_staff(session, OWNER_TG, "OWNER")
+    lawyer = await get_staff(session, LAWYER_TG, "ADMIN")
+    service = await staff_repo.services(session)
+    provider = await session.get(Provider, service[0].provider_id)
+    assert provider is not None
+    provider.staff_member_id = lawyer.id
+    await session.commit()
+    licence = await staff_repo.latest_licence(session, provider.id)
+    assert licence is not None
+    assert await lawyers.verify_licence(session, owner, licence.id, now) == "ok"
+    assert await lawyers.activate_service(session, owner, service[0].id, now) == "ok"
+    assert service[0].code == legal_services.SAMPLE_SERVICE_CODE
 
 
 async def test_owner_marker_in_active_service_text_blocks_production(
@@ -172,6 +198,10 @@ async def test_seeded_sample_service_accepts_requests_in_development(
     from app.texts import fa
 
     await legal_services.seed_sample(session, date.today())
+    await tg.press(111, Nav(screen=Screen.REQUEST).pack())
+    assert tg.last_screen().text != fa.SAMPLE_SERVICE_TITLE, "inactive until the OWNER acts"
+    await activate_sample(session)
+    tg.clear()
     await tg.press(111, Nav(screen=Screen.REQUEST).pack())
     assert (tg.last_screen().text or "").startswith(fa.SAMPLE_SERVICE_TITLE)
 

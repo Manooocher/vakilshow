@@ -1,6 +1,6 @@
 import hashlib
 from collections.abc import AsyncIterator
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -9,7 +9,7 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import delete, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -17,7 +17,10 @@ from app.bot.dispatcher import build_bot, build_dispatcher
 from app.config import Settings
 from app.crypto import Cipher
 from app.db import create_engine, create_sessionmaker
-from app.models import Base, FreeFile, LegalService, Provider, ProviderLicence
+from app.models import Base, FreeFile, LegalService, Provider, ProviderLicence, StaffMember
+from app.repositories import staff as staff_repo
+from app.repositories import users as users_repo
+from app.services.container import AppServices, build_services
 from app.services.intake import Intake
 from app.storage import FileStorage
 from tests.harness import FakeTelegram, RecordingSession
@@ -93,14 +96,23 @@ def upload_storage(tmp_path: Path) -> FileStorage:
 
 
 @pytest.fixture
-def intake(cipher: Cipher, upload_storage: FileStorage) -> Intake:
-    return Intake(cipher, upload_storage)
+def services(cipher: Cipher, upload_storage: FileStorage) -> AppServices:
+    return build_services(cipher, upload_storage)
+
+
+@pytest.fixture
+def intake(services: AppServices) -> Intake:
+    return services.intake
 
 
 def make_tg(
-    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage, intake: Intake
+    sessionmaker: async_sessionmaker[AsyncSession],
+    file_storage: FileStorage,
+    intake: Intake | AppServices,
 ) -> FakeTelegram:
     """A fresh bot and dispatcher on the same database, as after a restart."""
+    if isinstance(intake, Intake):
+        raise TypeError("pass the services fixture")
     recording = RecordingSession()
     bot = build_bot("123456:TEST-TOKEN-not-a-real-token-AAAAAAAAAAA", session=recording)
     return FakeTelegram(
@@ -112,9 +124,25 @@ def make_tg(
 
 @pytest.fixture
 def tg(
-    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage, intake: Intake
+    sessionmaker: async_sessionmaker[AsyncSession], file_storage: FileStorage, services: AppServices
 ) -> FakeTelegram:
-    return make_tg(sessionmaker, file_storage, intake)
+    return make_tg(sessionmaker, file_storage, services)
+
+
+# Telegram ids of the staff that make_service creates.
+OWNER_TG = 900_001
+LAWYER_TG = 900_002
+
+
+async def get_staff(session: AsyncSession, telegram_id: int, role: str) -> StaffMember:
+    """The staff member with this Telegram id, created (active, with this role) if missing."""
+    user = await users_repo.touch(session, telegram_id)
+    member = await staff_repo.for_user(session, user.id)
+    if member is None:
+        member = StaffMember(user_id=user.id, role=role)
+        session.add(member)
+        await session.flush()
+    return member
 
 
 class MakeService(Protocol):
@@ -126,12 +154,19 @@ class MakeService(Protocol):
         valid_days: int = ...,
         sample: bool = ...,
         title: str = ...,
+        lawyer_tg: int = ...,
     ) -> LegalService: ...
 
 
 @pytest_asyncio.fixture
 async def make_service(session: AsyncSession) -> MakeService:
-    """A legal service with a lawyer. licence=None gives the lawyer no licence at all."""
+    """A legal service whose lawyer is an ADMIN (Telegram id lawyer_tg), with an OWNER
+    (OWNER_TG) who verified the licence. licence=None leaves the lawyer without a licence.
+
+    An active service goes through the licence gate as in production: it is switched on
+    while the licence is verified and valid, then the licence is changed to what the test
+    asks for (a licence that expired or was withdrawn after activation).
+    """
 
     async def factory(
         code: str = "contract-review",
@@ -140,20 +175,28 @@ async def make_service(session: AsyncSession) -> MakeService:
         valid_days: int = 30,
         sample: bool = False,
         title: str = "بررسی قرارداد ملکی پیش از امضا",
+        lawyer_tg: int = LAWYER_TG,
     ) -> LegalService:
-        provider = Provider(display_name="وکیل آزمایشی", is_sample=sample)
+        owner = await get_staff(session, OWNER_TG, "OWNER")
+        lawyer = await get_staff(session, lawyer_tg, "ADMIN")
+        provider = Provider(
+            display_name="وکیل آزمایشی", is_sample=sample, staff_member_id=lawyer.id
+        )
         session.add(provider)
         await session.flush()
-        if licence is not None:
-            session.add(
-                ProviderLicence(
-                    provider_id=provider.id,
-                    licence_number="L-1",
-                    issuing_body="کانون",
-                    valid_until=date.today() + timedelta(days=valid_days),
-                    status=licence,
-                )
-            )
+        today = date.today()
+        record = ProviderLicence(
+            provider_id=provider.id,
+            licence_number="L-1",
+            issuing_body="کانون",
+            valid_until=today + timedelta(days=max(valid_days, 1) if active else valid_days),
+            status="verified" if active else (licence or "pending"),
+        )
+        if record.status == "verified":
+            record.verified_by = owner.id
+            record.verified_at = datetime.now(UTC)
+        session.add(record)
+        await session.flush()  # before the service: its trigger looks for this licence
         service = LegalService(
             code=code,
             title=title,
@@ -165,6 +208,12 @@ async def make_service(session: AsyncSession) -> MakeService:
             is_sample=sample,
         )
         session.add(service)
+        await session.flush()
+        if licence is None:
+            await session.execute(delete(ProviderLicence).where(ProviderLicence.id == record.id))
+        elif active:
+            record.status = licence
+            record.valid_until = today + timedelta(days=valid_days)
         await session.commit()
         return service
 

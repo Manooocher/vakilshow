@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot import form_screens as fs
 from app.crypto import Cipher
 from app.services import uploads
-from app.services.intake import Gone, Intake, draft_context, file_context, name_context
+from app.services.documents import file_context, name_context
+from app.services.intake import Gone, Intake, draft_context
 from app.storage import FileStorage
 from app.texts import fa
 from tests.conftest import PDF_BYTES, MakeService

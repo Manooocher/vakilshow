@@ -13,6 +13,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
     AnswerCallbackQuery,
+    DeleteMessage,
     EditMessageText,
     GetFile,
     GetMe,
@@ -27,6 +28,7 @@ from aiogram.types import (
     ChatMemberBanned,
     ChatMemberMember,
     ChatMemberUpdated,
+    Contact,
     Document,
     File,
     InaccessibleMessage,
@@ -112,7 +114,7 @@ class RecordingSession(BaseSession):
                     document=Document(file_id=f"tg-file-{n}", file_unique_id=f"u{n}"),
                     caption=method.caption,
                 )
-            case AnswerCallbackQuery() | SetMyCommands():
+            case AnswerCallbackQuery() | SetMyCommands() | DeleteMessage():
                 return True
             case GetMe():
                 return bot_user()
@@ -207,6 +209,12 @@ class FakeTelegram:
             file_size=len(data) if declared_size is None else declared_size,
         )
         await self.feed(message=self.user_message(user_id, document=document, caption=caption))
+
+    async def send_contact(self, user_id: int, phone: str, contact_user_id: int | None) -> None:
+        """A shared contact. contact_user_id is the Telegram id of the contact's owner:
+        the sender's own id when they used the «share my number» button."""
+        contact = Contact(phone_number=phone, first_name="Person", user_id=contact_user_id)
+        await self.feed(message=self.user_message(user_id, contact=contact))
 
     async def press(
         self, user_id: int, data: str, message_id: int = 77, *, accessible: bool = True
