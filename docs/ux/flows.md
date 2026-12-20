@@ -1755,11 +1755,11 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | # | محرک | پاسخ | دکمه‌ها | نوع |
 |---|---|---|---|---|
 | م۱۶ | «لغو درخواست» در جزئیات (د۲۱؛ در `pending_review`، `needs_information`، `awaiting_customer_acceptance` یا `quote_expired`) | `CANCEL_REQUEST_CONFIRM` | `BTN_CONFIRM_CANCEL_REQUEST`، `BTN_BACK` → د۲۱ | ویرایش |
-| م۱۷ | «بله، لغو شود» | `REQUEST_CANCELLED`؛ به کارکنان `REQUEST_CANCELLED_STAFF` | `BTN_MY_REQUESTS`، `BTN_MAIN_MENU` | ویرایش |
+| م۱۷ | «بله، لغو شود» | `REQUEST_CANCELLED` (پیام جدید، چون تغییر وضعیت است)؛ صفحهٔ تأیید به `REQUEST_CANCELLED_NOTE` تبدیل می‌شود؛ به کارکنان `REQUEST_CANCELLED_STAFF` | `BTN_MY_REQUESTS`، `BTN_MAIN_MENU` | پیام جدید |
 | م۱۸ | دفتر قرارداد را ثبت کرد | `AGREEMENT_RECORDED_PAYMENT` یا `AGREEMENT_RECORDED_START` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
 | م۱۹ | دفتر دریافت هزینه را ثبت کرد | `PAYMENT_RECORDED` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
 | م۲۰ | وکیل نتیجه را فرستاد | `RESULT_DELIVERED` | `BTN_GET_RESULT_FILES` (اگر فایل هست)، `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
-| م۲۱ | «دریافت فایل‌های نتیجه» یا «دریافت نتیجه» در د۲۱ | `RESULT_AGAIN` (یادداشت) و بعد هر فایل با caption `RESULT_FILE_CAPTION` | — | پیام و سند جدید |
+| م۲۱ | «دریافت فایل‌های نتیجه» یا «دریافت نتیجه» در د۲۱ | `RESULT_AGAIN` (یادداشت) و بعد هر فایل با caption `RESULT_FILE_CAPTION` | `BTN_MY_REQUESTS`، `BTN_MAIN_MENU` (روی یادداشت) | پیام و سند جدید |
 | م۲۲ | پرونده بسته شد | `REQUEST_CLOSED_NOTICE` | `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
 | م۲۳ | دفتر کار را متوقف کرد | `OFFICE_STOPPED` | `BTN_SUPPORT`، `BTN_MY_REQUESTS` | پیام جدید (اعلان) |
 
@@ -1778,7 +1778,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | ش۵ | فرستادن متن | `SUPPORT_TEXT_SAVED` و بعد متن ش۴ | دکمه‌های ش۴ | پیام جدید |
 | ش۶ | فرستادن فایل | `SUPPORT_FILE_RECEIVED` و بعد متن ش۴؛ خطاهای فایل مثل برش ۲ | دکمه‌های ش۴ | پیام جدید |
 | ش۷ | «ادامه» | `SUPPORT_REVIEW` (مرحلهٔ ۳ از ۳) | `BTN_SEND_TICKET`، `BTN_BACK` → ش۴، `BTN_CANCEL` | ویرایش |
-| ش۸ | «فرستادن به پشتیبانی» | `SUPPORT_SENT`؛ به کارکنان `TICKET_NEW_STAFF` | `BTN_SUPPORT`، `BTN_MAIN_MENU` | پیام جدید |
+| ش۸ | «فرستادن به پشتیبانی» | `SUPPORT_SENT` (پیام جدید با کد تیکت)؛ صفحهٔ مرور به `SUPPORT_SENT_NOTE` تبدیل می‌شود؛ به کارکنان `TICKET_NEW_STAFF` | `BTN_SUPPORT`، `BTN_MAIN_MENU` | پیام جدید |
 | ش۹ | یک تیکت در ش۱ | `SUPPORT_TICKET` + `TICKET_MESSAGE_YOU` / `TICKET_MESSAGE_SUPPORT` برای ۱۰ پیام آخر | `BTN_TICKET_ADD` و `BTN_TICKET_CLOSE_MINE` (اگر باز است)، `BTN_BACK` → ش۱، `BTN_MAIN_MENU` | ویرایش |
 | ش۱۰ | «فرستادن پیام در این تیکت» | `SUPPORT_REPLY_PROMPT` (+ `SUPPORT_DRAFT_CURRENT`) | `BTN_SEND_TICKET` اگر متن هست، `BTN_CANCEL` → ش۹ | ویرایش |
 | ش۱۱ | «فرستادن به پشتیبانی» (پیام در تیکت) | `SUPPORT_REPLY_SENT`؛ به مسئول تیکت یا اپراتورها `TICKET_CUSTOMER_REPLIED_STAFF` | `BTN_SUPPORT`، `BTN_MAIN_MENU` | ویرایش |
@@ -1980,7 +1980,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 ```fa:CLOSE_CONFIRM
 این پرونده بسته شود؟
 
-پس از بستن، کار دیگری روی آن ثبت نمی‌شود. مراجع باخبر می‌شود و نتیجه همچنان برایش در دسترس است.
+پس از بستن، کار دیگری روی آن ثبت نمی‌شود. مراجع باخبر می‌شود و نتیجه تا پایان مدت نگهداری پرونده برایش در دسترس است.
 ```
 
 ```fa:BTN_CONFIRM_CLOSE
@@ -2054,7 +2054,9 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 ```
 
 ```fa:CASE_PAYMENT_SECTION
-دریافت هزینه: ثبت در {date}؛ شمارهٔ مرجع: {reference}
+دریافت هزینه: ثبت در {date}
+شمارهٔ مرجع:
+<code>{reference}</code>
 ```
 
 ```fa:CASE_DELIVERY_SECTION
@@ -2173,7 +2175,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 ```
 
 ```fa:RESULT_FILE_MISSING
-فایل نتیجهٔ {n} فرستاده نشد. از پشتیبانی پیام بفرستید تا دفتر دوباره بفرستد.
+فایل نتیجهٔ {n} فرستاده نشد. برای پیگیری از بخش «پشتیبانی» پیام بفرستید.
 ```
 
 ```fa:REQUEST_CLOSED_NOTICE
@@ -2182,7 +2184,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 کد پیگیری:
 <code>{code}</code>
 
-نتیجه همچنان از «درخواست‌های من» در دسترس است.
+نتیجه تا پایان مدت نگهداری پرونده از «درخواست‌های من» در دسترس است.
 ```
 
 ```fa:OFFICE_STOPPED
@@ -2257,7 +2259,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 <code>{code}</code>
 
 دسته: {category}
-درخواست مرتبط: {request}
+{request}
 وضعیت: {status}
 مسئول: {assignee}
 شروع: {created}
@@ -2275,10 +2277,6 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 
 ```fa:TICKET_FILES
 فایل‌های پیوست: {n}
-```
-
-```fa:TICKET_NO_REQUEST
-ندارد
 ```
 
 ```fa:TICKET_NO_ASSIGNEE
@@ -2348,7 +2346,10 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 ```
 
 ```fa:TICKET_REFER_CONFIRM
-این تیکت به وکیل درخواست {code} ارجاع شود؟
+این تیکت به وکیل این درخواست ارجاع شود؟
+
+کد پیگیری:
+<code>{code}</code>
 
 وکیل تیکت را می‌بیند و مسئول آن می‌شود. شما هم همچنان آن را می‌بینید.
 ```
@@ -2443,7 +2444,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 ```fa:SUPPORT_HOME
 پشتیبانی
 
-برای پرسش دربارهٔ ربات، یکی از درخواست‌هایتان یا حریم خصوصی پیام بفرستید. پاسخ در همین ربات می‌آید.
+برای پرسش دربارهٔ ربات، یکی از درخواست‌هایتان یا حریم خصوصی پیام بفرستید. پاسخ‌های پشتیبانی در همین ربات فرستاده می‌شوند.
 زمان پاسخ را از پیش نمی‌توانیم بگوییم.
 
 این بخش برای مشاورهٔ حقوقی نیست.
@@ -2519,7 +2520,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 مرحلهٔ ۳ از ۳
 
 موضوع: {category}
-درخواست مرتبط: {request}
+{request}
 فایل‌ها: {files}
 
 متن:
@@ -2536,7 +2537,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 کد تیکت:
 <code>{code}</code>
 
-پاسخ در همین ربات می‌آید. تیکت را از بخش «پشتیبانی» هم می‌بینید.
+پاسخ‌های پشتیبانی در همین ربات فرستاده می‌شوند. تیکت را از بخش «پشتیبانی» هم می‌بینید.
 ```
 
 ```fa:SUPPORT_TOO_MANY_OPEN
@@ -2550,7 +2551,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 <code>{code}</code>
 
 موضوع: {category}
-درخواست مرتبط: {request}
+{request}
 وضعیت: {status}
 ```
 
@@ -2663,6 +2664,27 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 
 ```fa:QUOTE_STATUS_WITHDRAWN
 با لغو درخواست بسته شد
+```
+
+```fa:TICKET_REQUEST_LINE
+درخواست مرتبط:
+<code>{code}</code>
+```
+
+```fa:TICKET_NO_REQUEST_LINE
+درخواست مرتبط: ندارد
+```
+
+```fa:TICKET_NOT_FOUND_STAFF_TOAST
+این تیکت پیدا نشد یا در دسترس شما نیست.
+```
+
+```fa:SUPPORT_SENT_NOTE
+پیام به پشتیبانی فرستاده شد. کد تیکت در پیام بعد آمده است.
+```
+
+```fa:REQUEST_CANCELLED_NOTE
+درخواست لغو شد. کد پیگیری در پیام بعد آمده است.
 ```
 
 ## ماشین وضعیت درخواست خدمت (همهٔ ردیف‌ها پیاده‌سازی‌شده: ۱ تا ۹ در برش ۲ و ۳، ۱۰ تا ۱۶ در برش ۴)

@@ -563,7 +563,7 @@ async def _support(ctx: Ctx) -> None:
 async def show_ticket(ctx: Ctx, ticket_id: int, *, new: bool, toast: str | None = None) -> None:
     view = await ctx.services.support.staff_view(ctx.session, ctx.member, ticket_id)
     if view is None:
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     rendered = ss.staff_ticket(view, ctx.member)
     if new:
@@ -581,7 +581,7 @@ async def _ticket(ctx: Ctx) -> None:
 async def _ticket_file(ctx: Ctx) -> None:
     found = await ctx.services.support.file(ctx.session, ctx.member, ctx.data.id)
     if found is None:
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     attachment, ticket, number = found
     data = await ctx.services.documents.read(attachment)
@@ -618,7 +618,7 @@ async def _ticket_file(ctx: Ctx) -> None:
 async def _ticket_reply(ctx: Ctx) -> None:
     outcome = await ctx.services.support.start_answer(ctx.session, ctx.member, ctx.data.id)
     if isinstance(outcome, support_service.NotFound):
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
     elif isinstance(outcome, support_service.Closed):
         await show_ticket(ctx, ctx.data.id, new=False, toast=fa.TICKET_CLOSED_STAFF_TOAST)
     else:
@@ -628,7 +628,7 @@ async def _ticket_reply(ctx: Ctx) -> None:
 async def _ticket_take(ctx: Ctx) -> None:
     outcome = await ctx.services.support.take(ctx.session, ctx.member, ctx.data.id)
     if isinstance(outcome, support_service.NotFound):
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     toast = fa.TICKET_TAKEN_TOAST if isinstance(outcome, support_service.Sent) else None
     await show_ticket(ctx, ctx.data.id, new=False, toast=toast or fa.STAFF_STALE_TOAST)
@@ -637,7 +637,7 @@ async def _ticket_take(ctx: Ctx) -> None:
 async def _ticket_refer(ctx: Ctx) -> None:
     view = await ctx.services.support.staff_view(ctx.session, ctx.member, ctx.data.id)
     if view is None:
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     if not view.can_refer or view.request_code is None:
         await ctx.callback.answer(fa.TICKET_REFER_IMPOSSIBLE_TOAST)
@@ -648,7 +648,7 @@ async def _ticket_refer(ctx: Ctx) -> None:
 async def _ticket_refer_yes(ctx: Ctx) -> None:
     outcome = await ctx.services.support.refer(ctx.session, ctx.member, ctx.data.id)
     if isinstance(outcome, support_service.NotFound):
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
     elif isinstance(outcome, support_service.Impossible):
         await ctx.callback.answer(fa.TICKET_REFER_IMPOSSIBLE_TOAST)
     else:
@@ -658,7 +658,7 @@ async def _ticket_refer_yes(ctx: Ctx) -> None:
 async def _ticket_close(ctx: Ctx) -> None:
     view = await ctx.services.support.staff_view(ctx.session, ctx.member, ctx.data.id)
     if view is None:
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     if view.ticket.status == "closed":
         await _show(ctx, ss.staff_ticket(view, ctx.member), fa.STAFF_STALE_TOAST)
@@ -669,7 +669,7 @@ async def _ticket_close(ctx: Ctx) -> None:
 async def _ticket_close_yes(ctx: Ctx) -> None:
     outcome = await ctx.services.support.close(ctx.session, ctx.member, ctx.data.id, ctx.now)
     if isinstance(outcome, support_service.NotFound):
-        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        await ctx.callback.answer(fa.TICKET_NOT_FOUND_STAFF_TOAST)
         return
     toast = fa.TICKET_CLOSED_TOAST if isinstance(outcome, support_service.Sent) else None
     await show_ticket(ctx, ctx.data.id, new=False, toast=toast or fa.STAFF_STALE_TOAST)

@@ -9,7 +9,7 @@ import asyncio
 import logging
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -353,7 +353,12 @@ async def _send(
     reply = state.kind == inputs.TICKET_REPLY
     if isinstance(outcome, support_service.Sent):
         await callback.answer()
-        await screens.show(callback, bot, ss.sent(outcome.ticket, reply=reply))
+        if reply:
+            await screens.show(callback, bot, ss.sent(outcome.ticket, reply=True))
+        else:  # the ticket code: a new message the person finds later
+            await announce(
+                callback, bot, ss.sent(outcome.ticket, reply=False), fa.SUPPORT_SENT_NOTE
+            )
     elif isinstance(outcome, support_service.Draft):
         await callback.answer(fa.SUPPORT_TEXT_NEEDED_TOAST)
     elif isinstance(outcome, support_service.TooMany):
@@ -402,7 +407,9 @@ async def cancel_button(
     )
     if isinstance(outcome, cc.Cancelled):
         await callback.answer()
-        await screens.show(callback, bot, cs.request_cancelled(outcome.request))
+        await announce(
+            callback, bot, cs.request_cancelled(outcome.request), fa.REQUEST_CANCELLED_NOTE
+        )
         return
     if isinstance(outcome, cc.Closed):
         detail = await my_requests.detail(session, db_user.id, request_id)
@@ -412,6 +419,26 @@ async def cancel_button(
         return
     await callback.answer(fa.REQUEST_NOT_FOUND_TOAST)
     await screens.show(callback, bot, await _list(session, db_user, services))
+
+
+async def announce(callback: CallbackQuery, bot: Bot, rendered: cs.Rendered, note: str) -> None:
+    """A code or a status change: sent as a new message, and the screen the button was on
+    becomes a short note pointing to it (CLAUDE.md; verifier slice 4, F-4). If the new
+    message cannot be sent, the screen itself shows it."""
+    text, markup = rendered
+    try:
+        await bot.send_message(callback.from_user.id, text, reply_markup=markup)
+    except TelegramAPIError as exc:
+        if isinstance(exc, TelegramForbiddenError):
+            raise  # blocked the bot: the error handler records it
+        log_event(logger, "announce.failed", level=logging.WARNING)
+        await screens.show(callback, bot, rendered)
+        return
+    if isinstance(callback.message, Message):
+        try:
+            await callback.message.edit_text(note, reply_markup=None)
+        except TelegramAPIError:
+            log_event(logger, "announce.screen_not_closed", level=logging.WARNING)
 
 
 async def _list(session: AsyncSession, db_user: User, services: AppServices) -> cs.Rendered:
@@ -436,7 +463,9 @@ async def result_button(
     await callback.answer()
     chat = callback.from_user.id
     code = outcome.request.tracking_code
-    await bot.send_message(chat, cs.result_again(code, outcome.note, len(outcome.files)))
+    await bot.send_message(
+        chat, cs.result_again(code, outcome.note, len(outcome.files)), reply_markup=cs.result_menu()
+    )
     for number, attachment in enumerate(outcome.files, start=1):
         data = await services.documents.read(attachment)
         if data is None:

@@ -48,6 +48,7 @@ from tests.case_helpers import (
     labels,
     last_inline,
     last_sent,
+    lawyer,
     notices,
     owner,
     refreshed,
@@ -351,3 +352,70 @@ async def test_every_slice4_screen_has_a_way_out_and_menu_closes_inputs(
     await tg.send_text(CUSTOMER, "/menu")
     assert tg.last_screen().text == fa.MAIN_MENU
     assert (await refreshed(session, fresh)).status == "pending_review"
+
+
+# F8: the OWNER-only reads check the role in the service, not only in the handler
+async def test_owner_only_reads_refuse_other_roles_in_the_service(
+    make_service: MakeService, session: AsyncSession
+) -> None:
+    from app.models import LegalService, Provider
+    from app.services import staff as staff_service
+
+    await make_service()
+    boss = await owner(session)
+    service = (await rows(session, LegalService))[0]
+    provider = (await rows(session, Provider))[0]
+    [licence] = await rows(session, ProviderLicence)
+    now = heartbeat.now_utc()
+    assert (await lawyers.overview(session, boss, now))[1]
+    assert await lawyers.provider_detail(session, boss, provider.id, now) is not None
+    assert await lawyers.service_detail(session, boss, service.id, now) is not None
+    assert await staff_service.team(session, boss)
+    the_lawyer = await lawyer(session)
+    others = [
+        the_lawyer,
+        await staff(session, OPERATOR_TG, "OPERATOR"),
+        await staff(session, 900_011, "CONTENT_EDITOR"),
+    ]
+    for viewer in others:
+        services_, providers = await lawyers.overview(session, viewer, now)
+        assert (list(services_), providers) == ([], []), viewer.role
+        assert await lawyers.provider_detail(session, viewer, provider.id, now) is None
+        assert await lawyers.service_detail(session, viewer, service.id, now) is None
+        assert await lawyers.provider_of_licence(session, viewer, licence.id, now) is None
+        assert list(await staff_service.team(session, viewer)) == []
+        assert await staff_service.member(session, viewer, boss.id) is None
+
+
+# AC-04: slice 4 case buttons pressed by staff who may not act on the case
+async def test_slice4_case_actions_refused_for_other_staff(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    await make_service()
+    await make_service(code="other", title="خدمت دیگر", lawyer_tg=900_020)
+    await staff(session, OPERATOR_TG, "OPERATOR")
+    await staff(session, 900_011, "CONTENT_EDITOR")
+    agreed = await accepted(tg, session, sessionmaker, cipher)
+    working = await accepted(tg, session, sessionmaker, cipher)
+    await record_agreement(tg, working.id, payment_first=False)
+    tg.clear()
+    for intruder in (OPERATOR_TG, 900_011, 900_020, CUSTOMER):
+        for data in (
+            s(StaffAct.AGREEMENT, agreed.id),
+            s(StaffAct.PAYMENT, agreed.id),
+            s(StaffAct.STOP_YES, agreed.id, "no_agreement"),
+            s(StaffAct.DELIVER, working.id),
+            s(StaffAct.CLOSE_YES, working.id),
+            s(StaffAct.STOP_YES, working.id, "office_unable"),
+        ):
+            await tg.press(intruder, data)
+    assert (await refreshed(session, agreed)).status == "awaiting_agreement"
+    assert (await refreshed(session, working)).status == "in_progress"
+    shown = " ".join(t for t in tg.texts() if t)
+    assert agreed.tracking_code not in shown
+    assert working.tracking_code not in shown
+    assert await notices(session, "office_stopped") == []

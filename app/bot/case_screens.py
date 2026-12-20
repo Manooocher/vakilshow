@@ -843,6 +843,12 @@ def request_cancelled(request: ServiceRequest) -> Rendered:
     )
 
 
+def result_menu() -> InlineKeyboardMarkup:
+    return _markup(
+        [_nav(fa.BTN_MY_REQUESTS, Screen.MY_REQUESTS), _nav(fa.BTN_MAIN_MENU, Screen.HOME)]
+    )
+
+
 def result_again(code: str, note: str, files: int) -> str:
     return fit(
         lambda v: fa.RESULT_AGAIN.format(

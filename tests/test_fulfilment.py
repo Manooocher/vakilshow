@@ -155,6 +155,10 @@ async def test_full_path_each_step_has_its_event_and_notice(
     assert tg.of_type(SendMessage)[0].text == fa.RESULT_AGAIN.format(
         code=code, note=NOTE, files=fa_digits(2)
     )
+    assert labels(tg.of_type(SendMessage)[0].reply_markup) == [
+        fa.BTN_MY_REQUESTS,
+        fa.BTN_MAIN_MENU,
+    ], "a way back (AC-03)"
     sent = tg.of_type(SendDocument)
     assert [d.caption for d in sent] == [
         fa.RESULT_FILE_CAPTION.format(n="۱"),
@@ -374,8 +378,13 @@ async def test_customer_cancels_before_acceptance_and_not_after(
     await tap(tg, CUSTOMER, fa.BTN_CANCEL_SUBMITTED)
     assert tg.last_screen().text == fa.CANCEL_REQUEST_CONFIRM
     yes = buttons(tg.last_screen().reply_markup)[fa.BTN_CONFIRM_CANCEL_REQUEST]
+    tg.clear()
     await tg.press(CUSTOMER, yes)
-    assert tg.last_screen().text == fa.REQUEST_CANCELLED.format(code=request.tracking_code)
+    # The status change and its code arrive as a new message; the confirm screen becomes a note.
+    [announced] = tg.of_type(SendMessage)
+    assert announced.text == fa.REQUEST_CANCELLED.format(code=request.tracking_code)
+    assert labels(announced.reply_markup) == [fa.BTN_MY_REQUESTS, fa.BTN_MAIN_MENU]
+    assert tg.last_screen().text == fa.REQUEST_CANCELLED_NOTE
     tg.clear()
     await tg.press(CUSTOMER, yes)  # a double tap
     assert tg.toasts() == [fa.CANCEL_NOT_POSSIBLE_TOAST]
@@ -502,3 +511,28 @@ async def test_a_missing_result_file_is_reported_and_the_rest_sent(
     await tg.press(CUSTOMER, GetResult(request_id=request.id).pack())
     assert fa.RESULT_FILE_MISSING.format(n="۱") in tg.texts()
     assert [d.caption for d in tg.of_type(SendDocument)] == [fa.RESULT_FILE_CAPTION.format(n="۲")]
+
+
+async def test_an_offer_withdrawn_by_a_cancel_is_not_sent_and_not_counted_as_failed(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """verifier slice 4, F-2: the worker had not sent the offer when the person cancelled."""
+    await make_service()
+    request = await submitted(tg, session)
+    await run_worker(tg, sessionmaker, cipher)  # the staff notice of the new request
+    await quote(tg, request.id)
+    await tg.press(CUSTOMER, CancelRequest(request_id=request.id, act=CancelAct.YES).pack())
+    tg.clear()
+    await run_worker(tg, sessionmaker, cipher)
+    assert not any(t.startswith("پیشنهاد") for t in tg.texts() if t)
+    assert fa.BTN_ACCEPT_QUOTE not in [
+        label for m in tg.of_type(SendMessage) for label in labels(m.reply_markup)
+    ]
+    [offer_notice] = await notices(session, "quote_offer")
+    assert (offer_notice.status, offer_notice.last_error) == ("failed", "obsolete")
+    await tg.press(LAWYER_TG, case_button(request.id))
+    assert "هشدار" not in (tg.last_screen().text or ""), "not a delivery failure"
