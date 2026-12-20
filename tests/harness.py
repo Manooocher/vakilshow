@@ -27,6 +27,7 @@ from aiogram.types import (
     ChatMemberMember,
     ChatMemberUpdated,
     Document,
+    InaccessibleMessage,
     Message,
     PhotoSize,
     Update,
@@ -145,13 +146,22 @@ class FakeTelegram:
         photo = [PhotoSize(file_id="p", file_unique_id="pu", width=10, height=10)]
         await self.feed(message=self.user_message(user_id, photo=photo))
 
-    async def press(self, user_id: int, data: str, message_id: int = 77) -> None:
-        bot_message = Message(
-            message_id=message_id,
-            date=datetime.now(UTC),
-            chat=Chat(id=user_id, type="private"),
-            from_user=bot_user(),
-            text="screen",
+    async def press(
+        self, user_id: int, data: str, message_id: int = 77, *, accessible: bool = True
+    ) -> None:
+        """Press a button. accessible=False is a message older than 48 hours: Telegram then
+        sends an InaccessibleMessage and the bot can no longer edit it."""
+        chat = Chat(id=user_id, type="private")
+        bot_message: Message | InaccessibleMessage = (
+            Message(
+                message_id=message_id,
+                date=datetime.now(UTC),
+                chat=chat,
+                from_user=bot_user(),
+                text="screen",
+            )
+            if accessible
+            else InaccessibleMessage(chat=chat, message_id=message_id)
         )
         query = CallbackQuery(
             id=str(next(self._update_ids)),

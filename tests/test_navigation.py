@@ -109,6 +109,16 @@ async def test_screen_arrives_as_new_message_when_old_one_cannot_be_edited(
     assert sent[0].text == fa.MAIN_MENU
 
 
+async def test_button_on_message_older_than_48_hours_sends_a_new_screen(
+    tg: FakeTelegram,
+) -> None:
+    await tg.press(111, Nav(screen=Screen.FILES).pack(), accessible=False)
+    assert tg.of_type(EditMessageText) == []
+    sent = tg.of_type(SendMessage)
+    assert len(sent) == 1
+    assert sent[0].text == fa.FILES_EMPTY
+
+
 async def test_free_text_is_answered_with_a_way_back(tg: FakeTelegram) -> None:
     await tg.send_text(111, "سلام، قراردادم را ببینید")
     sent = tg.of_type(SendMessage)
