@@ -1,0 +1,403 @@
+# تصمیم‌ها
+
+این فایل بالاترین مرجع پروژه است (پیش از CLAUDE.md و اسناد `docs/source/`). هر ردیف یکی از این‌هاست:
+- **OWNER**: تصمیم مالک؛
+- **DEFAULT**: پیش‌فرض کاری CLAUDE.md که تا پاسخ مالک اعمال می‌شود؛
+- **ENG**: تصمیم مهندسی؛
+- **ASSUMPTION**: فرض قابل برگشت، همراه با آنچه آن را تغییر می‌دهد.
+
+## پاسخ‌های مالک
+
+| تاریخ | تصمیم | منبع |
+|---|---|---|
+| ۱۴۰۵/۰۹/۲۸ (2026-12-19) | پروژه greenfield است: هیچ کد، ربات، سرور یا دادهٔ مشتری وجود ندارد. وضعیت‌های «انجام‌شده» در اسناد برنامه‌ریزی باطل‌اند. بنابراین `OD_AC_STATUS` = «هیچ‌کدام» (H2). | CLAUDE.md |
+| ۱۴۰۵/۰۹/۲۹ (2026-12-20) | برنامهٔ برش ۱ تأیید شد: مدل داده (پایین)، ماشین وضعیت (`docs/ux/flows.md`)، گفتگوی برش ۱، نسخه‌ها، حل تناقض‌ها و پیش‌فرض‌های ODها. | تأیید برنامه |
+| ۱۴۰۵/۰۹/۲۹ (2026-12-20) | ساخت نازک به‌جای concierge پیش از ساخت (`OD_L07`): همین پروژه. | CLAUDE.md |
+
+## پیش‌فرض‌های کاری (DEFAULT؛ تا پاسخ مالک)
+
+- تنها خدمت نسخهٔ ۱: «بررسی قرارداد ملکی پیش از امضا» (`OD_D03`، `OD_D14`).
+- فایل‌ها رایگان‌اند؛ ربات هیچ قیمت، شمارهٔ کارت یا دستور پرداختی برای فایل نشان نمی‌دهد (`OD_PAY_FILE`).
+- هزینهٔ خدمت بیرون ربات و طبق قرارداد با وکیل پرداخت می‌شود؛ کارکنان آن را به‌صورت تغییر وضعیت ثبت می‌کنند (`OD_PAY_SVC`).
+- فرم دربارهٔ مهلت قانونی می‌پرسد. پرونده‌ای که مهلت قانونی دارد در نسخهٔ ۱ پذیرفته نمی‌شود.
+- شمارهٔ تلفن فقط پس از پذیرش پیشنهاد قیمت و با رضایت جدا گرفته می‌شود (`OD_NQ04`).
+- تاریخ در UTC ذخیره و به تقویم جلالی و وقت تهران نمایش داده می‌شود؛ قالب پیشنهادی `۱۴۰۵/۰۹/۲۹، ساعت ۱۴:۳۰` (`OD_D20`).
+- staging همان Docker Compose محلی با توکن آزمایشی است (`OD_STG`).
+
+## ثبت تصمیم‌های مالک (OD)
+
+| توکن | موضوع | وضعیت | پیش‌فرض یا پاسخ | مسدود می‌کند |
+|---|---|---|---|---|
+| OD_AC_STATUS | آیا چیزی مستقر شده؟ | OWNER | هیچ (greenfield) | — |
+| OD_L08 | مدل ارائهٔ خدمت حقوقی | باز | وکیل دارای پروانه مجری و طرف قرارداد است | برش ۳ و انتشار |
+| OD_D03 | عنوان خدمت | DEFAULT | «بررسی قرارداد ملکی پیش از امضا»؛ «تنظیم دادخواست» عرضه نمی‌شود | برش ۲ (متن) |
+| OD_D14 | بازار ورودی | DEFAULT | خدمت ملکی بالا | برش ۲ |
+| OD_L07 | concierge یا ساخت نازک | OWNER | ساخت نازک | — |
+| OD_PAY_FILE | پرداخت فایل | DEFAULT | رایگان | — |
+| OD_PAY_SVC | پرداخت خدمت | DEFAULT | بیرون ربات، طبق قرارداد | برش ۳ و ۴ (متن) |
+| OD_L36 | حساب دریافت وجه | باز | با مشاور مالیاتی؛ ربات فقط ثبت می‌کند | اولین دریافت واقعی |
+| OD_NQ04 | دامنهٔ گرفتن تلفن | DEFAULT | فقط پس از پذیرش پیشنهاد، اختیاری، با رضایت | برش ۳ و ۴ |
+| OD_L14 | تداوم در قطع دسترسی | باز | تماس یا پیامک فقط برای پرونده‌های پذیرفته؛ بدون بله | برش ۵ |
+| OD_STG | staging | DEFAULT | Compose محلی با توکن آزمایشی | — |
+| OD_REL | مرجع تصمیم انتشار | باز | امضای مالک با توصیهٔ سازنده | استقرار |
+| OD_D11 | ارائه‌دهندهٔ VPS | باز | — | استقرار و دادهٔ واقعی |
+| OD_L27 | بازار سرمایه | DEFAULT | خارج از نسخهٔ ۱ | — |
+| OD_D04 | خدمات سامانهٔ تجارت | DEFAULT | خارج از نسخهٔ ۱ | — |
+| OD_D05 | خدمات املاک | DEFAULT | خارج از نسخهٔ ۱ | — |
+| OD_D06 | خدمات خودرو | DEFAULT | خارج از نسخهٔ ۱ | — |
+| OD_D08 | زمان پاسخ (SLA) | DEFAULT | هیچ قول زمانی داده نمی‌شود | برش ۴ (اختیاری) |
+| OD_D09 | دامنه و DNS | DEFAULT | لازم نیست (long polling) | — |
+| OD_D10 | مقصد backup بیرون از سرور | باز | — | برش ۶ |
+| OD_D13 | مدت نگهداری و حذف | باز | — | برش ۵؛ متن حریم خصوصی |
+| OD_D15 | نقش‌ها و شناسهٔ کارکنان | DEFAULT | مالک = OWNER، وکیل = ADMIN، اپراتور = OPERATOR | برش ۳ |
+| OD_D20 | قالب تاریخ | DEFAULT | `۱۴۰۵/۰۹/۲۹، ساعت ۱۴:۳۰` به وقت تهران | برش ۲ |
+| OD_FILE_EXPIRY | انقضای دسترسی فایل | DEFAULT | موضوعیت ندارد | — |
+| OD_FILE_VERSION | نسخهٔ فایل | DEFAULT | موضوعیت ندارد | — |
+
+## تصمیم‌های مهندسی (ENG)
+
+| # | تصمیم | دلیل |
+|---|---|---|
+| ENG-01 | Python 3.14، aiogram 3.34 (با extra `proxy`)، SQLAlchemy 2.1، asyncpg 0.32، Alembic 1.20، pydantic-settings 2.16، PostgreSQL 18.7؛ همه در `uv.lock` | سازگاری در PyPI در ۲۰۲۶-۱۲-۲۰ بررسی شد و `make check` روی همین imageها سبز است |
+| ENG-02 | imageهای پایه از `public.ecr.aws/docker/library/` (همان imageهای رسمی Docker) | Docker Hub از این شبکه pull را رد می‌کند («RBAC: access denied») |
+| ENG-03 | تست‌ها داخل کانتینر روی شبکهٔ `internal` بدون راه خروج اجرا می‌شوند؛ PostgreSQL تست روی tmpfs است | تست‌ها نمی‌توانند به تلگرام وصل شوند؛ دادهٔ توسعه دست نمی‌خورد |
+| ENG-04 | log فقط نام رویداد و شناسه است؛ مقدار متنی غیرشناسه‌ای حذف می‌شود؛ توکن، رمز DB و آدرس proxy از هر خطی پاک می‌شوند؛ از خطاها فقط نوع و frameها ثبت می‌شود | پیام خطا ممکن است متن کاربر یا URL حاوی توکن داشته باشد |
+| ENG-05 | خطای پیکربندی فقط نام متغیر و نوع خطا را می‌گوید، نه مقدار | خطای pydantic مقدار ورودی را چاپ می‌کرد |
+| ENG-06 | از پروفایل تلگرام هیچ نام یا username ذخیره نمی‌شود | کمینه‌سازی داده |
+| ENG-07 | جلوگیری از ارسال تکراری فایل: کلید تصادفی در دکمه که با هر بار نمایش صفحه عوض می‌شود، با قید یکتای `(user_id, idempotency_key)` | کلیک دوباره رد می‌شود، اما درخواست عمداً تکراری از صفحهٔ تازه کار می‌کند |
+| ENG-08 | هر handler ماژول، router خود را در `build_router()` می‌سازد | یک dispatcher تازه برای هر تست، بدون وضعیت مشترک |
+| ENG-09 | ناوبری بدون FSM و فقط با `callback_data` است. FSM در حافظه تا برش ۲ استفاده نمی‌شود و در برش ۲ با PostgreSQL جایگزین می‌شود | برش ۱ فرم ندارد |
+| ENG-10 | تنظیمات دو لایه دارد: `CoreSettings` (DB، پوشهٔ فایل، log) و `Settings` (توکن، شناسهٔ مالک، proxy) | migration، healthcheck و `make seed` بدون توکن کار می‌کنند |
+| ENG-11 | heartbeat هر ۳۰ ثانیه؛ `getMe` هر ۶۰ ثانیه. healthcheck اگر heartbeat کهنه‌تر از ۳ دقیقه یا آخرین تماس موفق با تلگرام کهنه‌تر از ۵ دقیقه باشد، `unhealthy` می‌دهد | قطعی دیده شود؛ تلگرام updateها را حداکثر ۲۴ ساعت نگه می‌دارد |
+| ENG-12 | updateهای در انتظار هنگام شروع پاک نمی‌شوند | پیام‌های زمان خاموشی پردازش می‌شوند |
+| ENG-13 | فایل رایگان فقط PDF است: پسوند `.pdf`، امضای `%PDF-`، نشانهٔ `%%EOF`، حداکثر ۴۵ مگابایت (سقف ارسال Bot API ۵۰ مگابایت است) | AC-05 |
+| ENG-14 | `file_id` تلگرام فایل رایگان پس از اولین ارسال نگه داشته می‌شود؛ checksum فقط هنگام ارسال بایت‌ها بررسی می‌شود | ارسال‌های بعدی سریع‌اند و همان نسخهٔ تأییدشده می‌روند |
+
+## ASSUMPTIONها
+
+| # | فرض | چه چیزی آن را تغییر می‌دهد |
+|---|---|---|
+| A-01 | پارامتر منبع با الگوی `^[a-z][a-z0-9_]{0,31}$` پذیرفته می‌شود؛ هر چیز دیگر با مقدار `invalid` ثبت می‌شود و خود مقدار ذخیره نمی‌شود | اگر مالک فهرست بستهٔ منبع‌ها بخواهد، allowlist در env |
+| A-02 | فایل رایگان بدون `protect_content` فرستاده می‌شود تا قابل بازارسال باشد | اگر مالک بخواهد فایل‌ها بازارسال نشوند |
+| A-03 | رمز DB توسعه مقدار پیش‌فرض دارد و فقط روی شبکهٔ داخلی Docker است. production با آن شروع نمی‌شود | — |
+| A-04 | کانتینر از این شبکه به `api.telegram.org` نمی‌رسد (DNS آدرس فیلترشده می‌دهد). متغیر اختیاری `TELEGRAM_PROXY_URL` اضافه شد؛ اتصال از proxy میزبان (`http://192.168.110.1:20809`) با توکن ساختگی آزموده شد و تلگرام پاسخ داد | اگر سرور نهایی دسترسی مستقیم داشته باشد، متغیر خالی می‌ماند |
+| A-05 | فهرست فایل‌ها حداکثر ۲۰ مورد نشان می‌دهد و صفحه‌بندی ندارد | بیش از ۲۰ فایل فعال |
+| A-06 | وضعیت پایانی `cancelled_by_office` برای انصراف بعد از پذیرش پیشنهاد (ردیف ۱۶ ماشین وضعیت) | پاسخ مالک دربارهٔ انصراف بعد از قرارداد |
+| A-07 | ربات در گروه‌ها کاری نمی‌کند. مالک باید در BotFather افزودن به گروه را خاموش کند | — |
+
+
+## تناقض‌های اسناد و راه حل آن‌ها (تأییدشده در برنامه)
+
+| # | تناقض | راه حل |
+|---|---|---|
+| 1 | D4.2/D4.3 جریانی برای فایل رایگان ندارند | (CLAUDE.md) تحویل مستقیم + ثبت در `file_deliveries`؛ بدون order و entitlement |
+| 2 | D5 هشت نقش دارد، BRIEF §18.1 چهار نقش | (CLAUDE.md) چهار نقش. وکیل = ADMIN متصل به `providers`. نقش‌های D5 به این شکل نگاشت می‌شوند: Case Reviewer/Service Provider/Finance Verifier = ADMIN؛ Support Agent = OPERATOR؛ Catalog Admin = CONTENT_EDITOR؛ Security Admin = OWNER |
+| 3 | AC-04 در R3 اولویت P1 دارد | P0 (CLAUDE.md) |
+| 4 | R3 وضعیت `INCONSISTENT` و `ACCESSIBLE` دارد | فقط PASS، FAIL، BLOCKED، NOT_TESTED و OUT_OF_SCOPE |
+| 5 | D6 جدول پروانه، قرارداد، اعلان و پیش‌نویس ندارد | افزوده شد (بخش ۱) |
+| 6 | §13.3 `awaiting_payment_or_agreement` دارد و لغو و انقضای پیشنهاد ندارد | وضعیت‌های D4.1 + لغو مراجع پیش از پذیرش + `quote_expired` |
+| 7 | D4.1 وضعیت‌های گذرای سیستمی دارد (`submitted`، `quoted`، `accepted_quote`، `agreement_signed`، `payment_verified`، `ready_for_delivery`) | رویداد ثبت‌شده در تاریخچه می‌شوند، نه وضعیت ماندگار. کارکنان کلیک کمتری دارند و حالت «گیرکرده» پیش نمی‌آید |
+| 8 | D4.1 `needs_information → submitted` | `→ pending_review` (`submitted` دیگر وضعیت نیست) |
+| 9 | D4.1 راه پایانی برای انصراف بعد از پذیرش ندارد | ASSUMPTION: `cancelled_by_office` با دلیل الزامی (ردیف ۱۶) |
+| 10 | §13.2 راه تماس و رضایت را در مرحلهٔ ۲ فرم می‌خواهد | (CLAUDE.md) تلفن فقط بعد از پذیرش پیشنهاد با رضایت جدا (`OD_NQ04` = فقط پذیرفته‌شده) |
+| 11 | §13.2 تاریخ و مهلت‌ها را جمع می‌کند | فرم فقط بله/خیر «مهلت قانونی» می‌پرسد. «بله» یعنی ثبت انجام نمی‌شود و متن ارجاع (TODO_OWNER) نمایش داده می‌شود |
+| 12 | §9 و §12.1: فایل پولی و رایگان، نمایش قیمت | فایل‌ها رایگان‌اند. کاتالوگ اصلاً ستون قیمت ندارد (AC-27) |
+| 13 | §24 `users.phone`، `username` و `display_name` | ذخیره نمی‌شوند. تلفن در `contact_details` رمزگذاری‌شده و فقط با رضایت. نام خطاب در صورت نیاز در پاسخ‌های فرم رمزشده می‌آید |
+| 14 | §24 `summary`، `details` و `original_name` متن آشکار | رمزگذاری‌شده (`answers_enc`، `original_name_enc`). جدول `request_answers` حذف شد |
+| 15 | §10 منو هفت گزینه دارد (کانال، املاک، خودرو، تجارت) | فقط گزینه‌های داخل دامنهٔ نسخهٔ ۱. معرفی کانال تا رسیدن لینک کانال (D-02) در backlog می‌ماند |
+| 16 | D5 «احراز مجدد مدیر» برای دیدن مدارک می‌خواهد | ربات تلگرام راه احراز مجدد ندارد. جایگزین: نقش + مجوز همان پرونده + چت خصوصی + پیام protected + log دسترسی + توصیهٔ رمز دومرحله‌ای به کارکنان |
+| 17 | §54 تست در staging را شرط «انجام» می‌داند؛ `OD_STG` باز است | معیار «انجام» در CLAUDE.md حاکم است. staging = Compose محلی با توکن آزمایشی (پیش‌فرض `OD_STG`) |
+| 18 | §21 ساختار پوشه‌های زیاد و ماژول‌های خارج از دامنه | ساختار سادهٔ بخش ۴ (handler / service / repository) |
+| 19 | §23.1 `backup_job` و ClamAV | backup در برش ۶. ClamAV نه: مدارک فقط رمزشده نگه داشته می‌شوند، اجرا نمی‌شوند و نوعشان با امضای محتوا بررسی می‌شود (در backlog) |
+| 20 | §18.3 whitelist مدیران در پیکربندی؛ `OD_D15` باز | OWNER از `OWNER_TELEGRAM_ID`. بقیه را OWNER در برش ۳ داخل ربات اضافه می‌کند و audit ثبت می‌شود |
+| 21 | Stage A0/A (ممیزی فقط‌خواندنی) و `OD_AC_STATUS` | پاسخ داده شده: greenfield (CLAUDE.md، ۲۰۲۶-۱۲-۱۹) → «هیچ‌کدام» (H2). مرحله‌های A0/A موضوعیت ندارند |
+| 22 | R3 مسیر اسناد را `docs/source/` می‌داند، فایل‌ها در `docs/` بودند؛ `V11_*` تکراری‌اند | انتقال با `mv`. `V11_*` مثل `V11_MULTI_FILE` نسخهٔ تکراری R3 حساب می‌شوند |
+| 23 | AC-24 (سقف پنج خدمت) در R3 هست اما در CLAUDE.md خارج از دامنه | OUT_OF_SCOPE. کاتالوگ داده‌محور است ولی سقف پیاده نمی‌شود |
+| 24 | AC-26 گیت پروانه را برش ۳ می‌سازد، ولی فرم برش ۲ بدون خدمت فعال تست‌پذیر نیست | برش ۲ ثبت را فقط برای خدمت فعال می‌پذیرد. یک وکیل و پروانهٔ نمونه با `is_sample` ساخته می‌شود که production با آن شروع نمی‌شود |
+
+---
+
+## مدل دادهٔ نسخهٔ ۱ (ERD؛ تأییدشده)
+
+قواعد:
+- `ENC` = رمزگذاری‌شده با AES-256-GCM پیش از نوشتن در DB (کلید از `DATA_ENCRYPTION_KEY` در env، با شناسهٔ کلید در سرآیند ciphertext برای چرخش کلید). از برش ۲ فعال می‌شود؛ برش ۱ هیچ دادهٔ متن آزاد یا مدرکی ذخیره نمی‌کند.
+- فایل‌های آپلودی کاربر روی دیسک فقط به‌صورت رمزگذاری‌شده و با نام تصادفی (`storage_key`) ذخیره می‌شوند. فایل‌های رایگان کاتالوگ محتوای عمومی‌اند و رمزگذاری نمی‌شوند، ولی checksum دارند.
+- `file_id` تلگرامِ مدارک کاربر نگه داشته نمی‌شود (با توکن ربات قابل دانلود دوباره است)؛ فقط `file_unique_id` برای جلوگیری از ثبت تکراری.
+- از پروفایل تلگرام هیچ نام یا username ذخیره نمی‌شود. تلفن فقط بعد از پذیرش پیشنهاد قیمت، با رضایت جدا، در جدول جدا و رمزگذاری‌شده.
+- همهٔ زمان‌ها `timestamptz` در UTC.
+- جدول‌های برش ۱ با ★ مشخص‌اند؛ بقیه در برش خودشان با migration جدا ساخته می‌شوند، اما شکلشان همین است.
+
+```mermaid
+erDiagram
+  users ||--o{ referral_events : "entered via"
+  users ||--o{ file_deliveries : receives
+  free_files ||--o{ file_deliveries : "delivered as"
+  users ||--o| staff_members : "may be"
+  staff_members ||--o| providers : "lawyer is"
+  providers ||--o{ provider_licences : holds
+  providers ||--o{ services : provides
+  users ||--o{ form_drafts : fills
+  services ||--o{ form_drafts : for
+  users ||--o{ service_requests : submits
+  services ||--o{ service_requests : of
+  service_requests ||--o{ request_status_events : history
+  service_requests ||--o{ attachments : has
+  service_requests ||--o{ information_requests : asks
+  service_requests ||--o{ quotes : priced
+  service_requests ||--o| agreements : "contract with lawyer"
+  service_requests ||--o{ payments : "recorded by staff"
+  users ||--o{ consent_records : gives
+  users ||--o{ contact_details : "phone after quote"
+  consent_records ||--|| contact_details : "required for"
+  users ||--o{ support_tickets : opens
+  support_tickets ||--o{ support_messages : contains
+  users ||--o{ notifications : "recipient"
+  attachments ||--o{ document_access_logs : "viewed in"
+  staff_members ||--o{ document_access_logs : viewer
+  users ||--o{ deletion_requests : requests
+  deletion_requests ||--o{ deletion_actions : performs
+
+  users {
+    bigint id PK "★"
+    bigint telegram_user_id UK
+    text status "active|blocked_bot|deleted"
+    text first_source_code "nullable"
+    timestamptz created_at
+    timestamptz last_seen_at
+  }
+  referral_events {
+    bigint id PK "★"
+    bigint user_id FK
+    text source_code "UK(user_id,source_code)"
+    timestamptz created_at
+  }
+  free_files {
+    bigint id PK "★"
+    text code UK
+    text title
+    text description
+    text display_filename
+    text mime_type
+    int size_bytes
+    text sha256
+    text storage_key UK "random name"
+    text telegram_file_id "cache, nullable"
+    bool is_active
+    bool is_sample "production refuses to start if active"
+    int sort_order
+  }
+  file_deliveries {
+    bigint id PK "★"
+    bigint user_id FK
+    bigint free_file_id FK
+    text idempotency_key "UK(user_id,idempotency_key)"
+    text status "pending|sent|failed"
+    timestamptz created_at
+    timestamptz sent_at
+  }
+  service_heartbeats {
+    text name PK "★"
+    timestamptz started_at
+    timestamptz last_beat_at
+    timestamptz last_telegram_ok_at
+  }
+  staff_members {
+    bigint id PK
+    bigint user_id FK,UK
+    text role "OWNER|ADMIN|OPERATOR|CONTENT_EDITOR"
+    bool is_active
+    bigint created_by FK
+  }
+  providers {
+    bigint id PK
+    bigint staff_member_id FK,UK "lawyer = ADMIN"
+    text display_name
+  }
+  provider_licences {
+    bigint id PK
+    bigint provider_id FK
+    text licence_number
+    text issuing_body
+    date valid_until
+    text status "pending|verified|revoked"
+    bigint verified_by FK "must be OWNER"
+    timestamptz verified_at
+  }
+  services {
+    bigint id PK
+    text code UK
+    text title
+    text description
+    text out_of_scope
+    text required_documents
+    bigint provider_id FK "required when active"
+    bool is_active "only with verified licence"
+    int form_version
+    int sort_order
+  }
+  form_drafts {
+    bigint id PK
+    bigint user_id FK "UK(user_id,service_id)"
+    bigint service_id FK
+    int step
+    bytea answers_enc "ENC"
+    timestamptz updated_at
+  }
+  service_requests {
+    bigint id PK
+    text tracking_code UK "random, Latin, no 0/O/1/I"
+    bigint user_id FK
+    bigint service_id FK
+    text status
+    int form_version
+    bytea answers_enc "ENC: all free text and answers"
+    bool deadline_declared
+    bigint assigned_staff_id FK
+    int version "optimistic lock"
+    timestamptz submitted_at
+  }
+  request_status_events {
+    bigint id PK
+    bigint request_id FK
+    text from_status
+    text to_status
+    text actor_type "customer|staff|system"
+    bigint actor_staff_id FK
+    bytea reason_enc "ENC"
+    text idempotency_key UK
+    timestamptz created_at
+  }
+  attachments {
+    bigint id PK
+    bigint request_id FK
+    bigint owner_user_id FK
+    text uploaded_by "customer|staff"
+    text storage_key UK "file on disk: ENC"
+    bytea original_name_enc "ENC"
+    text mime_type
+    int size_bytes
+    text sha256_ciphertext
+    text telegram_file_unique_id "UK(request_id,..)"
+    text status "quarantine|accepted|rejected|deleted"
+  }
+  information_requests {
+    bigint id PK
+    bigint request_id FK
+    bigint asked_by FK
+    bytea question_enc "ENC"
+    bytea answer_enc "ENC"
+    timestamptz answered_at
+  }
+  quotes {
+    bigint id PK
+    bigint request_id FK "one open quote per request"
+    numeric amount
+    text currency
+    bytea scope_enc "ENC"
+    timestamptz expires_at
+    text status "sent|accepted|rejected|expired|withdrawn"
+    bigint created_by FK
+  }
+  agreements {
+    bigint id PK
+    bigint request_id FK,UK
+    bigint quote_id FK
+    text status "required|signed|cancelled"
+    bytea reference_enc "ENC"
+    bigint recorded_by FK
+    timestamptz signed_at
+  }
+  payments {
+    bigint id PK
+    bigint request_id FK
+    numeric amount
+    text currency
+    text status "pending|verified|rejected|refunded|cancelled"
+    bytea reference_enc "ENC"
+    bigint verified_by FK
+    timestamptz verified_at
+  }
+  consent_records {
+    bigint id PK
+    bigint user_id FK "UK(user,type,version)"
+    text consent_type
+    int version
+    timestamptz accepted_at
+    timestamptz withdrawn_at
+  }
+  contact_details {
+    bigint id PK
+    bigint user_id FK
+    bigint request_id FK
+    bigint consent_record_id FK "NOT NULL"
+    bytea phone_enc "ENC"
+  }
+  support_tickets {
+    bigint id PK
+    text ticket_code UK
+    bigint user_id FK
+    text category
+    text status
+    bigint assigned_staff_id FK
+  }
+  support_messages {
+    bigint id PK
+    bigint ticket_id FK
+    text sender_type
+    bytea body_enc "ENC"
+    bigint attachment_id FK
+  }
+  notifications {
+    bigint id PK
+    bigint recipient_user_id FK
+    text template_key "no free text stored"
+    jsonb params "ids, codes, amounts only"
+    text status "pending|sent|failed|undeliverable"
+    int attempts
+    timestamptz next_attempt_at
+    text idempotency_key UK
+  }
+  document_access_logs {
+    bigint id PK "append-only"
+    bigint attachment_id FK
+    bigint staff_id FK
+    text action
+    text result
+    timestamptz occurred_at
+  }
+  pending_message_deletions {
+    bigint id PK
+    bigint chat_id
+    bigint message_id
+    timestamptz delete_due_at "sent_at + 24h"
+    timestamptz done_at
+    int attempts
+  }
+  audit_logs {
+    bigint id PK "append-only"
+    text actor_type
+    bigint actor_staff_id FK
+    text action
+    text target_type
+    bigint target_id
+    jsonb metadata "ids only"
+  }
+  deletion_requests {
+    bigint id PK
+    bigint user_id FK
+    text status
+    timestamptz requested_at
+    timestamptz completed_at
+  }
+  deletion_actions {
+    bigint id PK
+    bigint deletion_request_id FK
+    text target_type
+    bigint target_id
+    text result
+  }
+```
+
+جدول‌هایی که CLAUDE.md خواسته و D6 نداشت: `provider_licences`، `agreements`، `notifications`، `form_drafts` (همه بالا هستند). جدول‌های پرداخت پولی فایل (`file_orders`، `entitlements`، قیمت در کاتالوگ) عمداً ساخته نمی‌شوند.
+
+---
