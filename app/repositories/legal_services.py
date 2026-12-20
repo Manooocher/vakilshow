@@ -3,7 +3,7 @@ from datetime import date
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import LegalService, Provider, ProviderLicence
+from app.models import LegalService, Provider, ProviderLicence, StaffMember
 
 
 async def first_active(session: AsyncSession) -> LegalService | None:
@@ -25,12 +25,27 @@ async def get_by_code(session: AsyncSession, code: str) -> LegalService | None:
 
 
 async def has_valid_licence(session: AsyncSession, provider_id: int, today: date) -> bool:
+    """A licence an OWNER verified, still valid on `today` (Tehran)."""
     stmt = select(ProviderLicence.id).where(
         ProviderLicence.provider_id == provider_id,
         ProviderLicence.status == "verified",
+        ProviderLicence.verified_by.is_not(None),
         ProviderLicence.valid_until >= today,
     )
     return (await session.scalars(stmt.limit(1))).first() is not None
+
+
+async def linked_to_active_admin(session: AsyncSession, provider_id: int) -> bool:
+    stmt = (
+        select(Provider.id)
+        .join(StaffMember, StaffMember.id == Provider.staff_member_id)
+        .where(
+            Provider.id == provider_id,
+            StaffMember.is_active.is_(True),
+            StaffMember.role == "ADMIN",
+        )
+    )
+    return (await session.scalars(stmt)).first() is not None
 
 
 async def count_active_samples(session: AsyncSession) -> int:

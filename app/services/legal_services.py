@@ -21,18 +21,29 @@ async def current(session: AsyncSession) -> LegalService | None:
     return await repo.first_active(session)
 
 
-async def is_open(session: AsyncSession, service: LegalService, now: datetime) -> bool:
-    """A service accepts requests only while it is active and its lawyer holds a verified
-    licence that has not expired (Tehran date)."""
-    if not service.is_active or service.provider_id is None:
+async def lawyer_qualified(session: AsyncSession, provider_id: int | None, now: datetime) -> bool:
+    """The licence gate (AC-26), as the database trigger services_activation_gate applies it:
+    the lawyer is an active ADMIN with a licence an OWNER verified, valid today in Tehran."""
+    if provider_id is None:
         return False
-    return await repo.has_valid_licence(session, service.provider_id, tehran_today(now))
+    return await repo.linked_to_active_admin(session, provider_id) and await repo.has_valid_licence(
+        session, provider_id, tehran_today(now)
+    )
+
+
+async def is_open(session: AsyncSession, service: LegalService, now: datetime) -> bool:
+    """A service accepts requests only while it is active and its lawyer passes the licence
+    gate today. The trigger checks at activation; this also catches a licence that expired
+    since, or a lawyer whose access was removed."""
+    return service.is_active and await lawyer_qualified(session, service.provider_id, now)
 
 
 async def seed_sample(session: AsyncSession, today: date) -> bool:
     """Add a sample lawyer, licence and service for development. Returns False if present.
 
-    All three are marked as samples: production refuses to start while one is active.
+    All three are marked as samples: production refuses to start while one is active. The
+    licence waits for an OWNER to verify it and the service starts inactive: activating it
+    goes through the licence gate in the staff panel, like a real one.
     """
     if await repo.get_by_code(session, SAMPLE_SERVICE_CODE) is not None:
         return False
@@ -45,7 +56,7 @@ async def seed_sample(session: AsyncSession, today: date) -> bool:
             licence_number="SAMPLE-0000",
             issuing_body="SAMPLE",
             valid_until=today + timedelta(days=365),
-            status="verified",
+            status="pending",
         )
     )
     session.add(
@@ -56,7 +67,7 @@ async def seed_sample(session: AsyncSession, today: date) -> bool:
             out_of_scope=fa.SAMPLE_SERVICE_OUT_OF_SCOPE,
             required_documents=fa.SAMPLE_SERVICE_DOCUMENTS,
             provider_id=provider.id,
-            is_active=True,
+            is_active=False,
             is_sample=True,
         )
     )

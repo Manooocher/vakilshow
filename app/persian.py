@@ -59,3 +59,57 @@ def jalali_datetime(moment: datetime) -> str:
     return fa.DATETIME.format(
         date=fa_digits(f"{jy:04d}/{jm:02d}/{jd:02d}"), time=fa_digits(f"{local:%H:%M}")
     )
+
+
+def jalali_to_gregorian(jy: int, jm: int, jd: int) -> date:
+    """Inverse of gregorian_to_jalali. Raises ValueError for a day that does not exist."""
+    if not (1 <= jm <= 12 and 1 <= jd <= 31) or (jm > 6 and jd > 30):
+        raise ValueError("not a Jalali date")
+    # Day number of 1 Farvardin of jy, found from its Gregorian neighbourhood (20-21 March).
+    for march_day in (19, 20, 21, 22):
+        candidate = date(jy + 621, 3, march_day)
+        if gregorian_to_jalali(candidate.year, candidate.month, candidate.day) == (jy, 1, 1):
+            break
+    else:  # pragma: no cover - every year has a Nowruz
+        raise ValueError("not a Jalali year")
+    offset = (jm - 1) * 31 + jd - 1 if jm <= 7 else 186 + (jm - 7) * 30 + jd - 1
+    result = date.fromordinal(candidate.toordinal() + offset)
+    if gregorian_to_jalali(result.year, result.month, result.day) != (jy, jm, jd):
+        raise ValueError("not a Jalali date")  # e.g. 30 Esfand of a common year
+    return result
+
+
+def parse_jalali(text: str) -> date:
+    """Read 1405/09/29 (Latin, Persian or Arabic digits) as a Gregorian date."""
+    parts = normalize_digits(text.strip()).replace("-", "/").split("/")
+    if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
+        raise ValueError("expected YYYY/MM/DD")
+    jy, jm, jd = (int(p) for p in parts)
+    return jalali_to_gregorian(jy, jm, jd)
+
+
+def jalali_date(day: date) -> str:
+    jy, jm, jd = gregorian_to_jalali(day.year, day.month, day.day)
+    return fa_digits(f"{jy:04d}/{jm:02d}/{jd:02d}")
+
+
+_TO_LATIN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def normalize_digits(text: str) -> str:
+    return text.translate(_TO_LATIN)
+
+
+def amount(value: int) -> str:
+    """15000000 → ۱۵٬۰۰۰٬۰۰۰ (Persian thousands separator)."""
+    return fa_digits(f"{value:,}").replace(",", "٬")
+
+
+def parse_amount(text: str) -> int | None:
+    """A whole number typed with any digits and optional thousands separators; else None."""
+    cleaned = normalize_digits(text.strip())
+    for separator in (",", "٬", "،", " ", "\u200c", "_", "."):
+        cleaned = cleaned.replace(separator, "")
+    if not cleaned.isascii() or not cleaned.isdigit() or len(cleaned) > 15:
+        return None
+    return int(cleaned)

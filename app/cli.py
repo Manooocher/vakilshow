@@ -4,6 +4,9 @@ python -m app.cli seed-samples            add the sample files and sample servic
 python -m app.cli generate-key            print a new DATA_ENCRYPTION_KEY
 python -m app.cli add-file --code C --title T --description D PATH.pdf
 python -m app.cli check-config            list what blocks a production start
+python -m app.cli add-lawyer --name N --licence-number L --issuer I --valid-until 1406/12/29
+python -m app.cli set-service --code C --provider-id P --title T --description D \
+    --out-of-scope O --documents R      (creates it inactive; the OWNER activates it in /staff)
 """
 
 import argparse
@@ -15,9 +18,9 @@ from app.config import CoreSettings, load
 from app.crypto import generate_key
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
-from app.persian import tehran_today
+from app.persian import parse_jalali, tehran_today
 from app.repositories import catalog as catalog_repo
-from app.services import catalog, heartbeat, legal_services
+from app.services import catalog, heartbeat, lawyers, legal_services
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 from app.texts import fa
@@ -86,6 +89,55 @@ async def add_file(settings: CoreSettings, args: argparse.Namespace) -> int:
     return 0
 
 
+async def add_lawyer(settings: CoreSettings, args: argparse.Namespace) -> int:
+    try:
+        valid_until = parse_jalali(args.valid_until)
+    except ValueError:
+        print("rejected: --valid-until must be a Jalali date such as 1406/12/29", file=sys.stderr)
+        return 2
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            provider = await lawyers.add_lawyer(
+                session,
+                name=args.name,
+                licence_number=args.licence_number,
+                issuing_body=args.issuer,
+                valid_until=valid_until,
+            )
+    except lawyers.InvalidInputError as exc:
+        print(f"rejected: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        await engine.dispose()
+    print(f"added lawyer id={provider.id}; the licence waits for the OWNER to verify it")
+    return 0
+
+
+async def set_service(settings: CoreSettings, args: argparse.Namespace) -> int:
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            service, created = await lawyers.set_service(
+                session,
+                code=args.code,
+                title=args.title,
+                description=args.description,
+                out_of_scope=args.out_of_scope,
+                required_documents=args.documents,
+                provider_id=args.provider_id,
+                sort_order=args.sort_order,
+            )
+    except lawyers.InvalidInputError as exc:
+        print(f"rejected: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        await engine.dispose()
+    state = "active" if service.is_active else "inactive"
+    print(f"{'created' if created else 'updated'} service id={service.id} ({state})")
+    return 0
+
+
 async def check_config(settings: CoreSettings) -> int:
     engine = create_engine(settings)
     try:
@@ -112,6 +164,19 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--sort-order", type=int, default=0)
     add.add_argument("--inactive", action="store_true")
     add.add_argument("path")
+    lawyer = sub.add_parser("add-lawyer")
+    lawyer.add_argument("--name", required=True)
+    lawyer.add_argument("--licence-number", required=True)
+    lawyer.add_argument("--issuer", required=True)
+    lawyer.add_argument("--valid-until", required=True, help="Jalali date, e.g. 1406/12/29")
+    service = sub.add_parser("set-service")
+    service.add_argument("--code", required=True)
+    service.add_argument("--provider-id", type=int, required=True)
+    service.add_argument("--title", required=True)
+    service.add_argument("--description", required=True)
+    service.add_argument("--out-of-scope", required=True)
+    service.add_argument("--documents", required=True)
+    service.add_argument("--sort-order", type=int, default=0)
     args = parser.parse_args(argv)
     if args.command == "generate-key":
         # Needs no settings: it is how the first key is made.
@@ -127,6 +192,10 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(seed_samples(settings))
     if args.command == "add-file":
         return asyncio.run(add_file(settings, args))
+    if args.command == "add-lawyer":
+        return asyncio.run(add_lawyer(settings, args))
+    if args.command == "set-service":
+        return asyncio.run(set_service(settings, args))
     return asyncio.run(check_config(settings))
 
 

@@ -40,6 +40,8 @@ async def add_event(session: AsyncSession, event: RequestStatusEvent) -> bool:
             from_status=event.from_status,
             to_status=event.to_status,
             actor_type=event.actor_type,
+            actor_staff_id=event.actor_staff_id,
+            reason_code=event.reason_code,
             reason_enc=event.reason_enc,
             idempotency_key=event.idempotency_key,
         )

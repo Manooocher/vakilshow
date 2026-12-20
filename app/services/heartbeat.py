@@ -97,3 +97,9 @@ def health_problems(beat: ServiceHeartbeat | None, now: datetime) -> list[str]:
     ):
         problems.append("telegram unreachable")
     return problems
+
+
+async def telegram_ok_at(session: AsyncSession) -> datetime | None:
+    """When the bot last reached Telegram, for the OWNER's panel."""
+    row = await repo.get(session, NAME)
+    return None if row is None else row.last_telegram_ok_at

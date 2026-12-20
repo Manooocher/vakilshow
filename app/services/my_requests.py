@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.logging import log_event
 from app.models import LegalService, ServiceRequest
+from app.repositories import cases as cases_repo
 from app.repositories import requests as repo
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,8 @@ class RequestDetail:
     request: ServiceRequest
     service: LegalService
     documents: int
+    open_question: int | None = None
+    open_quote: int | None = None
 
 
 async def list_for(session: AsyncSession, user_id: int) -> Sequence[ServiceRequest]:
@@ -32,4 +35,18 @@ async def detail(session: AsyncSession, user_id: int, request_id: int) -> Reques
         log_event(logger, "request.access_denied", user_id=user_id, request_id=request_id)
         return None
     request, service = found
-    return RequestDetail(request, service, await repo.count_attachments(session, request.id))
+    info = await cases_repo.latest_question(session, request.id)
+    offer = await cases_repo.latest_quote(session, request.id)
+    return RequestDetail(
+        request,
+        service,
+        await repo.count_attachments(session, request.id),
+        open_question=info.id
+        if info is not None and info.status == "open" and request.status == "needs_information"
+        else None,
+        open_quote=offer.id
+        if offer is not None
+        and offer.status == "sent"
+        and request.status == "awaiting_customer_acceptance"
+        else None,
+    )

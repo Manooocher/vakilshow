@@ -6,8 +6,6 @@ loads it together with the caller's user id, under a row lock, so that:
 - a double tap or a repeated update sees the state the first one left (idempotency).
 """
 
-import asyncio
-import hashlib
 import json
 import logging
 import secrets
@@ -23,8 +21,8 @@ from app.models import Attachment, FormDraft, LegalService, RequestStatusEvent, 
 from app.repositories import drafts as drafts_repo
 from app.repositories import legal_services as services_repo
 from app.repositories import requests as requests_repo
-from app.services import legal_services, uploads
-from app.storage import FileStorage
+from app.services import legal_services, notifications, uploads
+from app.services.documents import DocumentStore, check
 
 logger = logging.getLogger(__name__)
 
@@ -64,14 +62,6 @@ def draft_context(user_id: int, service_id: int) -> str:
 
 def request_context(tracking_code: str) -> str:
     return f"service_requests.answers:{tracking_code}"
-
-
-def file_context(storage_key: str) -> str:
-    return f"attachments.file:{storage_key}"
-
-
-def name_context(storage_key: str) -> str:
-    return f"attachments.original_name:{storage_key}"
 
 
 def new_tracking_code() -> str:
@@ -176,9 +166,9 @@ def first_missing_step(answers: Answers, document_count: int) -> Step | None:
 
 
 class Intake:
-    def __init__(self, cipher: Cipher, storage: FileStorage) -> None:
+    def __init__(self, cipher: Cipher, documents: DocumentStore) -> None:
         self._cipher = cipher
-        self._storage = storage
+        self._documents = documents
 
     # Reading
     def _answers(self, draft: FormDraft) -> Answers:
@@ -199,12 +189,7 @@ class Intake:
         if service is None:  # impossible: foreign key
             raise LookupError("service of draft")
         documents = [
-            Document(
-                id=a.id,
-                name=None
-                if a.original_name_enc is None
-                else self._cipher.decrypt_text(a.original_name_enc, name_context(a.storage_key)),
-            )
+            Document(id=a.id, name=self._documents.original_name(a))
             for a in await drafts_repo.attachments(session, draft.id)
         ]
         return DraftView(
@@ -421,14 +406,8 @@ class Intake:
         that the row never points to a missing file; if the row is not added, the file is
         removed again.
         """
-        content_type = uploads.type_from_content(data)
-        if len(data) > uploads.MAX_DOCUMENT_BYTES:
-            reason = "too_big"
-        elif content_type is None or (claimed_type is not None and claimed_type != content_type):
-            reason = "bad_type"
-        else:
-            reason = ""
-        if reason or content_type is None:
+        content_type, reason = check(data, claimed_type)
+        if reason:
             log_event(logger, "attachment.rejected", draft_id=draft_id, reason=reason)
             draft = await self._locked(session, user_id, draft_id)
             if draft is None:
@@ -436,21 +415,14 @@ class Intake:
                 return Gone()
             return Rejected(reason, await self._save(session, draft))
 
-        key = self._storage.new_key()
-        blob = self._cipher.encrypt(data, file_context(key))
-        await asyncio.to_thread(self._storage.write, key, blob)
-        attachment = Attachment(
+        attachment = await self._documents.write(
+            data,
+            content_type,
             owner_user_id=user_id,
-            uploaded_by="customer",
-            storage_key=key,
-            original_name_enc=None
-            if original_name is None
-            else self._cipher.encrypt_text(original_name, name_context(key)),
-            mime_type=content_type,
-            size_bytes=len(data),
-            sha256_ciphertext=hashlib.sha256(blob).hexdigest(),
-            telegram_file_unique_id=file_unique_id,
+            original_name=original_name,
+            file_unique_id=file_unique_id,
         )
+        key = attachment.storage_key
         try:
             outcome = await self._attach(session, user_id, draft_id, attachment)
         except BaseException:
@@ -497,12 +469,7 @@ class Intake:
         return attachment_id
 
     async def _delete_file(self, key: str) -> None:
-        """Remove an encrypted file. A failure leaves an orphan file (encrypted, without a
-        row), which is logged and does not undo what was already committed."""
-        try:
-            await asyncio.to_thread(self._storage.delete, key)
-        except OSError:
-            log_event(logger, "attachment.file_delete_failed", level=logging.ERROR)
+        await self._documents.delete(key)
 
     async def remove_document(
         self, session: AsyncSession, user_id: int, draft_id: int, step: int, attachment_id: int
@@ -607,6 +574,7 @@ class Intake:
             ),
         )
         await requests_repo.record_consent(session, user_id, TERMS_CONSENT, TERMS_VERSION)
+        await notifications.notify_staff(session, view.service, "new_request", request.id, key)
         await drafts_repo.delete_draft(session, draft.id)
         await session.commit()
         await session.refresh(request)
