@@ -4,6 +4,7 @@ derived from OFFLINE_COPY_PASSWORD (PBKDF2-SHA256); the page decrypts it with We
 Nothing readable is in the file without the password."""
 
 import base64
+import functools
 import hashlib
 import hmac
 import json
@@ -39,11 +40,21 @@ def _table(rows: Sequence[OfflineRow]) -> list[list[str]]:
     ]
 
 
+DIGEST_SALT = b"offline-copy-digest-v1"
+
+
+@functools.lru_cache(maxsize=4)
+def _digest_key(password: str) -> bytes:
+    # As slow as the page's own key: a database copy holds the fingerprint and enough to
+    # rebuild the table, so a fast HMAC would let it test passwords faster than the file does.
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), DIGEST_SALT, ITERATIONS, dklen=32)
+
+
 def digest(rows: Sequence[OfflineRow], password: str) -> str:
     """Fingerprint of the content, to tell whether the list changed. Keyed, so the stored
     value says nothing about the phone numbers in it."""
     canonical = json.dumps(_table(rows), ensure_ascii=False, separators=(",", ":"))
-    return hmac.new(password.encode(), canonical.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(_digest_key(password), canonical.encode(), hashlib.sha256).hexdigest()
 
 
 def _key(password: str, salt: bytes) -> bytes:

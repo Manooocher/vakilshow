@@ -2,9 +2,9 @@
 
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -103,6 +103,15 @@ class Settings(CoreSettings):
     def _key_format(cls, value: SecretStr) -> SecretStr:
         decode_key(value.get_secret_value())
         return value
+
+    @model_validator(mode="after")
+    def _separate_dirs(self) -> Self:
+        # The retention sweep deletes unknown files in uploads_dir; the free files must never
+        # be among them.
+        uploads, files = self.uploads_dir.resolve(), self.files_dir.resolve()
+        if uploads == files or uploads.is_relative_to(files) or files.is_relative_to(uploads):
+            raise ValueError("UPLOADS_DIR and FILES_DIR must be separate folders")
+        return self
 
     def cipher(self) -> Cipher:
         return Cipher(

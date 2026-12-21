@@ -7,6 +7,7 @@ changed, made by the CLI too, and every copy is in the access log.
 import argparse
 import base64
 import json
+import logging
 import shutil
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from app.services import heartbeat
 from app.services.container import AppServices
 from app.texts import fa
 from tests import offline_js_check
-from tests.case_helpers import later, rows, s, submitted, tap
+from tests.case_helpers import later, lawyer, owner, rows, s, staff, submitted, tap
 from tests.conftest import LAWYER_TG, OWNER_TG, MakeService
 from tests.form_helpers import buttons
 from tests.harness import FakeTelegram
@@ -138,6 +139,33 @@ async def test_only_the_owner_reaches_the_privacy_panel(
     assert not list(await rows(session, OfflineCopy))
 
 
+async def test_the_service_itself_refuses_other_roles(
+    tg: FakeTelegram, make_service: MakeService, session: AsyncSession, services: AppServices
+) -> None:
+    """The handler's role gate is not the only check (CLAUDE.md; verifier slice 5, F2)."""
+    await make_service()
+    request = await submitted(tg, session)
+    privacy = services.privacy
+    operator = await staff(session, 900010, "OPERATOR")
+    for member in (await lawyer(session), operator):
+        assert await privacy.open_cases(session, member) is None
+        assert await privacy.panel(session, member) is None
+        assert await privacy.access_log(session, member) is None
+        assert await privacy.access_log(session, member, request.id) is None
+        assert await privacy.case_code(session, member, request.id) is None
+    denied = [a for a in await rows(session, AccessLog) if a.target_type == "offline_copy"]
+    assert [(a.result, a.staff_id) for a in denied] == [
+        ("denied", (await lawyer(session)).id),
+        ("denied", operator.id),
+    ]
+    # A deactivated OWNER is refused too.
+    the_owner = await owner(session)
+    assert await privacy.open_cases(session, the_owner) is not None
+    the_owner.is_active = False
+    await session.commit()
+    assert await privacy.open_cases(session, the_owner) is None
+
+
 async def test_the_daily_copy_goes_only_when_the_list_changed(
     tg: FakeTelegram,
     make_service: MakeService,
@@ -201,6 +229,23 @@ async def test_the_cli_writes_a_private_copy_and_logs_it(
     assert await cli.export_open_cases(unset, argparse.Namespace(path=str(target))) == 1
 
 
+def test_the_cli_export_to_stdout_holds_only_the_page(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The runbook's `export-open-cases - > file`: log lines go to stderr (verifier F3)."""
+    monkeypatch.setenv("OFFLINE_COPY_PASSWORD", PASSWORD)
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    try:
+        assert cli.main(["export-open-cases", "-"]) == 0
+    finally:
+        root.handlers[:], root.level = handlers, level
+    out, err = capfd.readouterr()
+    assert out.startswith("<!DOCTYPE html>")
+    assert out.rstrip().endswith("</html>")
+    assert "offline_copy.made" in err
+
+
 async def test_the_cli_retention_dry_run_changes_nothing(
     settings: Settings, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -213,3 +258,13 @@ async def test_the_cli_retention_dry_run_changes_nothing(
 def test_a_short_offline_password_is_refused() -> None:
     with pytest.raises(ValueError, match="at least 12"):
         Settings(offline_copy_password=SecretStr("short"))
+
+
+@pytest.mark.parametrize(
+    ("uploads", "files"),
+    [("/data/files", "/data/files"), ("/data/files/up", "/data/files"), ("/d", "/d/files")],
+)
+def test_uploads_and_free_files_must_be_separate_folders(uploads: str, files: str) -> None:
+    """The retention sweep deletes unknown files in UPLOADS_DIR (verifier slice 5, F12)."""
+    with pytest.raises(ValueError, match="separate folders"):
+        Settings(uploads_dir=Path(uploads), files_dir=Path(files))
