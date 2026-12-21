@@ -8,11 +8,12 @@ from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
 
 from app.bot import worker
 from app.bot.dispatcher import ALLOWED_UPDATES, BOT_COMMANDS, build_bot, build_dispatcher
+from app.bot.middlewares import RateLimiter
 from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging, log_event
 from app.services import heartbeat, staff
-from app.services.container import build_services, retention_policy
+from app.services.container import backup_view, build_services, retention_policy
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 
@@ -46,9 +47,14 @@ async def run(settings: Settings) -> int:
         FileStorage(settings.uploads_dir),
         retention_policy(settings),
         offline_password=None if offline is None else offline.get_secret_value(),
+        backups=backup_view(settings),
     )
     dp = build_dispatcher(
-        sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources(), services
+        sessionmaker,
+        FileStorage(settings.files_dir),
+        settings.allowed_sources(),
+        services,
+        rate_limit=RateLimiter(settings.rate_limit_per_minute),
     )
     stop = asyncio.Event()
     beat_task: asyncio.Task[None] | None = None
@@ -64,7 +70,7 @@ async def run(settings: Settings) -> int:
             log_event(logger, "telegram.unreachable_at_start", level=logging.WARNING)
         beat_task = asyncio.create_task(heartbeat.run(sessionmaker, bot, stop))
         work_task = asyncio.create_task(
-            worker.run(bot, sessionmaker, cipher, stop, services.privacy)
+            worker.run(bot, sessionmaker, cipher, stop, services.privacy, services.backups)
         )
         # Pending updates are processed, not dropped: they are messages people sent while
         # the bot was down.

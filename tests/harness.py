@@ -17,6 +17,7 @@ from aiogram.methods import (
     EditMessageText,
     GetFile,
     GetMe,
+    LeaveChat,
     SendDocument,
     SendMessage,
     SetMyCommands,
@@ -26,6 +27,7 @@ from aiogram.types import (
     CallbackQuery,
     Chat,
     ChatMemberBanned,
+    ChatMemberLeft,
     ChatMemberMember,
     ChatMemberUpdated,
     Contact,
@@ -114,7 +116,7 @@ class RecordingSession(BaseSession):
                     document=Document(file_id=f"tg-file-{n}", file_unique_id=f"u{n}"),
                     caption=method.caption,
                 )
-            case AnswerCallbackQuery() | SetMyCommands() | DeleteMessage():
+            case AnswerCallbackQuery() | SetMyCommands() | DeleteMessage() | LeaveChat():
                 return True
             case GetMe():
                 return bot_user()
@@ -217,10 +219,17 @@ class FakeTelegram:
         await self.feed(message=self.user_message(user_id, contact=contact))
 
     async def press(
-        self, user_id: int, data: str, message_id: int = 77, *, accessible: bool = True
+        self,
+        user_id: int,
+        data: str,
+        message_id: int = 77,
+        *,
+        accessible: bool = True,
+        protected: bool | None = True,
     ) -> None:
         """Press a button. accessible=False is a message older than 48 hours: Telegram then
-        sends an InaccessibleMessage and the bot can no longer edit it."""
+        sends an InaccessibleMessage and the bot can no longer edit it. protected is whether
+        the message under the button was sent with protect_content (staff screens are)."""
         chat = Chat(id=user_id, type="private")
         bot_message: Message | InaccessibleMessage = (
             Message(
@@ -229,6 +238,7 @@ class FakeTelegram:
                 chat=chat,
                 from_user=bot_user(),
                 text="screen",
+                has_protected_content=protected,
             )
             if accessible
             else InaccessibleMessage(chat=chat, message_id=message_id)
@@ -248,6 +258,22 @@ class FakeTelegram:
         old, new = (member, banned) if blocked else (banned, member)
         event = ChatMemberUpdated(
             chat=Chat(id=user_id, type="private"),
+            from_user=person(user_id),
+            date=datetime.now(UTC),
+            old_chat_member=old,
+            new_chat_member=new,
+        )
+        await self.feed(my_chat_member=event)
+
+    async def add_to_chat(
+        self, user_id: int, chat_id: int, chat_type: str, *, joined: bool
+    ) -> None:
+        """Someone adds the bot to a group or channel (joined) or removes it."""
+        member = ChatMemberMember(user=bot_user())
+        left = ChatMemberLeft(user=bot_user())
+        old, new = (left, member) if joined else (member, left)
+        event = ChatMemberUpdated(
+            chat=Chat(id=chat_id, type=chat_type),
             from_user=person(user_id),
             date=datetime.now(UTC),
             old_chat_member=old,

@@ -22,7 +22,7 @@ from app.bot.handlers import (
     start,
     support,
 )
-from app.bot.middlewares import FormFocusMiddleware, PrivateChatSessionMiddleware
+from app.bot.middlewares import FormFocusMiddleware, PrivateChatSessionMiddleware, RateLimiter
 from app.services.container import AppServices
 from app.storage import FileStorage
 from app.texts import fa
@@ -38,8 +38,11 @@ def build_dispatcher(
     file_storage: FileStorage,
     referral_sources: frozenset[str],
     services: AppServices,
+    *,
+    rate_limit: RateLimiter | None = None,
 ) -> Dispatcher:
-    """The same dispatcher runs in production and in tests."""
+    """The same dispatcher runs in production and in tests (tests give no rate limit unless
+    they test it: a scripted conversation sends faster than a person)."""
     dp = Dispatcher(
         file_storage=file_storage,
         referral_sources=referral_sources,
@@ -47,7 +50,7 @@ def build_dispatcher(
         intake=services.intake,
         download_slots=asyncio.Semaphore(PARALLEL_DOWNLOADS),
     )
-    dp.update.outer_middleware(PrivateChatSessionMiddleware(sessionmaker))
+    dp.update.outer_middleware(PrivateChatSessionMiddleware(sessionmaker, rate_limit))
     focus = FormFocusMiddleware(services.intake, services.inputs)
     dp.message.outer_middleware(focus)
     dp.callback_query.outer_middleware(focus)

@@ -1,7 +1,7 @@
 """Entry from a channel link: the source is recorded, the welcome explains the bot."""
 
 import pytest
-from aiogram.methods import SendMessage
+from aiogram.methods import LeaveChat, SendMessage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,8 +87,9 @@ async def test_user_profile_is_not_stored(tg: FakeTelegram, session: AsyncSessio
 
 
 async def test_group_chats_are_ignored(tg: FakeTelegram, session: AsyncSession) -> None:
+    """Nothing is read or sent in a group; the bot only leaves it (slice 6, ع۳)."""
     await tg.send_text(-100, "/start", chat_type="group")
-    assert tg.requests == []
+    assert tg.requests == [LeaveChat(chat_id=-100)]
     users, _ = await users_and_sources(session)
     assert users == []
 
