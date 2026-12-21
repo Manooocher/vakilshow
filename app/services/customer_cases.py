@@ -51,6 +51,13 @@ class NotFound:
 
 
 @dataclass(frozen=True)
+class Erased:
+    """The request's content was erased after the retention period."""
+
+    request_id: int
+
+
+@dataclass(frozen=True)
 class Closed:
     """The question or offer is no longer open; the handler shows the request instead."""
 
@@ -137,7 +144,7 @@ class CustomerCases:
         return AnswerView(
             input_id=state.id,
             info_id=info.id,
-            question=self._cipher.decrypt_text(
+            question=self._cipher.erasable_text(
                 info.question_enc, question_context(info.request_id)
             ),
             text=self._draft_text(info),
@@ -388,7 +395,7 @@ class CustomerCases:
             await session.commit()
             return found
         offer, request = found
-        scope = self._cipher.decrypt_text(offer.scope_enc, scope_context(request.id))
+        scope = self._cipher.erasable_text(offer.scope_enc, scope_context(request.id))
         await session.commit()
         return OfferView(offer, request, scope)
 
@@ -505,16 +512,27 @@ class CustomerCases:
             await session.commit()
             log_event(logger, "request.not_found_for_user", user_id=user_id, request_id=request_id)
             return NotFound()
-        if request.status not in CANCELLABLE:
+        if not await self.cancel_locked(session, request, now):
             await session.commit()
             return Closed(request.id)
+        await session.commit()
+        await session.refresh(request)
+        log_event(logger, "request.cancelled_by_customer", request_id=request.id)
+        return Cancelled(request)
+
+    async def cancel_locked(
+        self, session: AsyncSession, request: ServiceRequest, now: datetime
+    ) -> bool:
+        """Cancel a request the caller has locked and checked is the person's own. Also used
+        when the person deletes their data. False if it is past cancelling. No commit."""
+        if request.status not in CANCELLABLE:
+            return False
         key = f"cancel:{request.id}"
         if not await self._decide(session, request, "cancelled", key):
-            await session.commit()
-            return Closed(request.id)
+            return False
         await repo.close_open_questions(session, request.id, "cancelled")
         await repo.withdraw_open_quote(session, request.id, now)
-        current = await self._inputs.current(session, user_id, lock=True)
+        current = await self._inputs.current(session, request.user_id, lock=True)
         if current is not None and current.kind == ANSWER:
             info = await repo.question(session, current.target_id or 0)
             if info is not None and info.request_id == request.id:
@@ -523,16 +541,16 @@ class CustomerCases:
         await notifications.notify_staff(
             session, service, "request_cancelled_staff", request.id, key
         )
-        await session.commit()
-        await session.refresh(request)
-        log_event(logger, "request.cancelled_by_customer", request_id=request.id)
-        return Cancelled(request)
+        return True
 
     async def result(
         self, session: AsyncSession, user_id: int, request_id: int
-    ) -> ResultView | NotFound:
+    ) -> ResultView | Erased | NotFound:
         """The delivered result of the caller's own request."""
         request = await repo.get(session, request_id)
+        if request is not None and request.user_id == user_id and request.erased_at is not None:
+            await session.commit()
+            return Erased(request.id)
         delivery = None if request is None else await repo.delivery(session, request.id)
         if (
             request is None

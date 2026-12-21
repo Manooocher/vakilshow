@@ -61,7 +61,7 @@ async def detail(session: AsyncSession, user_id: int, request_id: int) -> Reques
         and request.status == "awaiting_customer_acceptance"
         else None,
         can_cancel=request.status in CANCELLABLE,
-        has_result=request.status in ("delivered", "closed"),
+        has_result=request.status in ("delivered", "closed") and request.erased_at is None,
         stop_reason=await cases_repo.last_reason(session, request.id)
         if request.status == "cancelled_by_office"
         else None,

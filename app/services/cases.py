@@ -34,6 +34,7 @@ from app.models import (
 )
 from app.persian import tehran_today
 from app.repositories import cases as repo
+from app.repositories import privacy as privacy_repo
 from app.repositories import requests as requests_repo
 from app.repositories import staff as staff_repo
 from app.services import legal_services, notifications
@@ -197,6 +198,7 @@ class CaseView:
     payment: PaymentView | None = None
     delivery: DeliveryView | None = None
     cancelled_by_customer: bool = False
+    sees_access_log: bool = False  # the OWNER: «دسترسی‌ها به این پرونده»
 
 
 @dataclass(frozen=True)
@@ -285,6 +287,15 @@ class Cases:
         self, session: AsyncSession, member: StaffMember, request_id: int
     ) -> CaseView | None:
         request = await self._visible(session, member, request_id)
+        # Every view and every refused attempt is kept for the OWNER (F11, AC-21).
+        await privacy_repo.add_access(
+            session,
+            actor="staff",
+            staff_id=member.id,
+            target_type="request",
+            target_id=request_id,
+            result="denied" if request is None else "shown",
+        )
         if request is None:
             await session.commit()
             return None
@@ -296,15 +307,21 @@ class Cases:
     async def _view(
         self, session: AsyncSession, member: StaffMember, request: ServiceRequest
     ) -> CaseView:
-        answers = json.loads(
-            self._cipher.decrypt(request.answers_enc, request_context(request.tracking_code))
+        answers = (
+            {}
+            if request.answers_enc is None
+            else json.loads(
+                self._cipher.decrypt(request.answers_enc, request_context(request.tracking_code))
+            )
         )
         question = None
         info = await repo.latest_question(session, request.id)
         if info is not None:
             question = QuestionView(
                 asked_at=info.asked_at,
-                question=self._cipher.decrypt_text(info.question_enc, question_context(request.id)),
+                question=self._cipher.erasable_text(
+                    info.question_enc, question_context(request.id)
+                ),
                 # Before it is sent, answer_enc holds the customer's unsent draft.
                 answer=None
                 if info.answer_enc is None or info.status != "answered"
@@ -320,7 +337,7 @@ class Cases:
                 status=offer.status,
                 amount=offer.amount,
                 expires_at=offer.expires_at,
-                scope=self._cipher.decrypt_text(offer.scope_enc, scope_context(request.id)),
+                scope=self._cipher.erasable_text(offer.scope_enc, scope_context(request.id)),
             )
         contact = await repo.contact(session, request.id)
         signed = await repo.agreement(session, request.id)
@@ -349,7 +366,7 @@ class Cases:
             if paid is None
             else PaymentView(
                 paid.verified_at,
-                self._cipher.decrypt_text(paid.reference_enc, reference_context(request.id)),
+                self._cipher.erasable_text(paid.reference_enc, reference_context(request.id)),
             ),
             delivery=None
             if result is None or result.delivered_at is None
@@ -361,6 +378,7 @@ class Cases:
             cancelled_by_customer=request.status == "cancelled"
             and last is not None
             and last.actor_type == "customer",
+            sees_access_log=member.role == "OWNER",
         )
 
     def _note(self, note_enc: bytes | None, request_id: int) -> str:

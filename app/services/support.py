@@ -25,6 +25,7 @@ from app.crypto import Cipher
 from app.logging import log_event
 from app.models import Attachment, ServiceRequest, StaffMember, SupportMessage, SupportTicket
 from app.repositories import cases as cases_repo
+from app.repositories import privacy as privacy_repo
 from app.repositories import requests as requests_repo
 from app.repositories import staff as staff_repo
 from app.repositories import support as repo
@@ -150,7 +151,7 @@ class Support:
 
     # Reading helpers
     def _text(self, message: SupportMessage) -> str:
-        return self._cipher.decrypt_text(message.body_enc, body_context(message.ticket_id))
+        return self._cipher.erasable_text(message.body_enc, body_context(message.ticket_id))
 
     async def _view(
         self, session: AsyncSession, ticket: SupportTicket, *, member: StaffMember | None = None
@@ -638,6 +639,14 @@ class Support:
         self, session: AsyncSession, member: StaffMember, ticket_id: int
     ) -> TicketView | None:
         ticket = await self._visible(session, member, ticket_id)
+        await privacy_repo.add_access(
+            session,
+            actor="staff",
+            staff_id=member.id,
+            target_type="ticket",
+            target_id=ticket_id,
+            result="denied" if ticket is None else "shown",
+        )
         if ticket is None:
             await session.commit()
             return None
@@ -769,6 +778,15 @@ class Support:
             await session.commit()
             return Stale()
         await repo.update_ticket(session, ticket.id, assigned_staff_id=member.id)
+        # Ticket history for the OWNER (verifier F-6 of slice 4); ids only.
+        await staff_repo.audit(
+            session,
+            "ticket.taken",
+            "ticket",
+            ticket.id,
+            actor_staff_id=member.id,
+            details={"previous": ticket.assigned_staff_id or 0},
+        )
         await session.commit()
         await session.refresh(ticket)
         log_event(logger, "ticket.taken", staff_id=member.id, ticket_id=ticket.id)
@@ -810,6 +828,14 @@ class Support:
             await session.commit()
             return Impossible()
         await repo.update_ticket(session, ticket.id, assigned_staff_id=lawyer.id)
+        await staff_repo.audit(
+            session,
+            "ticket.referred",
+            "ticket",
+            ticket.id,
+            actor_staff_id=member.id,
+            details={"to": lawyer.id},
+        )
         await notifications.enqueue(
             session,
             lawyer.user_id,
@@ -835,6 +861,9 @@ class Support:
             await session.commit()
             return Stale()
         await repo.update_ticket(session, ticket.id, status="closed", closed_at=now)
+        await staff_repo.audit(
+            session, "ticket.closed", "ticket", ticket.id, actor_staff_id=member.id
+        )
         await notifications.enqueue(
             session,
             ticket.user_id,

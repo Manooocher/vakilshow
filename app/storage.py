@@ -40,6 +40,27 @@ class FileStorage:
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
 
+    def entries(self) -> list[tuple[str, float]]:
+        """(name, modification time) of every stored file, including leftovers of an
+        interrupted write (name ending in .tmp). For the orphan sweep."""
+        found: list[tuple[str, float]] = []
+        if not self._base.is_dir():
+            return found
+        for folder in self._base.iterdir():
+            if not folder.is_dir() or len(folder.name) != 2:
+                continue
+            for path in folder.iterdir():
+                key = path.name.removesuffix(".tmp")
+                if path.is_file() and _KEY.fullmatch(key) and key.startswith(folder.name):
+                    found.append((path.name, path.stat().st_mtime))
+        return found
+
+    def delete_entry(self, name: str) -> None:
+        """Remove a file listed by entries()."""
+        key = name.removesuffix(".tmp")
+        path = self._path(key)
+        (path.with_suffix(".tmp") if name.endswith(".tmp") else path).unlink(missing_ok=True)
+
     def read(self, key: str) -> bytes | None:
         try:
             return self._path(key).read_bytes()
