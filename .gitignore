@@ -8,3 +8,6 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 data/
+restore-reports/
+.audit-requirements.txt
+*.vkb

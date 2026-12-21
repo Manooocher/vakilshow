@@ -7,7 +7,7 @@ x-db-env: &db-env
 
 services:
   db:
-    image: public.ecr.aws/docker/library/postgres:18.7-trixie
+    image: public.ecr.aws/docker/library/postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_USER: app
       POSTGRES_DB: app
@@ -48,9 +48,11 @@ services:
       DATABASE_HOST: db
       FILES_DIR: /data/files
       UPLOADS_DIR: /data/uploads
+      BACKUP_DIR: /data/backups
     volumes:
       - files:/data/files
       - uploads:/data/uploads
+      - backups:/data/backups
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,7 +66,7 @@ services:
 
   db-test:
     profiles: ["test"]
-    image: public.ecr.aws/docker/library/postgres:18.7-trixie
+    image: public.ecr.aws/docker/library/postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
     environment:
       POSTGRES_USER: app
       POSTGRES_DB: app_test
@@ -97,6 +99,7 @@ services:
       POSTGRES_PASSWORD: test-only-password
       FILES_DIR: /tmp/files
       UPLOADS_DIR: /tmp/uploads
+      BACKUP_DIR: /tmp/backups
       # Test-only key; never used outside the test container.
       DATA_ENCRYPTION_KEY: "gnDbL3DmELCmiPUokL-e7fstm6BUyr0eps1Ju3CXYzU="
       MYPY_CACHE_DIR: /tmp/mypy_cache
@@ -115,5 +118,8 @@ networks:
 volumes:
   pgdata:
   files:
-  # Encrypted documents people upload. Back up together with the database (slice 6).
+  # Encrypted documents people upload. In every backup with the database (make backup).
   uploads:
+  # Encrypted backups. On the same disk: copy each one off the server (docs/runbooks/
+  # backup-restore.md; the destination is the OWNER's decision, OD_D10).
+  backups:

@@ -1,0 +1,49 @@
+# The restore test (AC-20): an empty environment, apart from the running bot, where a backup
+# is restored and checked. Nothing here persists: the database and the folders are in memory
+# and disappear with `make restore-test`'s final `down`, so no volume is created or removed.
+# Use it through `make restore-test` (docs/runbooks/backup-restore.md).
+name: intake-bot-restore
+
+services:
+  restore-db:
+    image: public.ecr.aws/docker/library/postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: app
+      POSTGRES_PASSWORD: restore-test-only-password
+    tmpfs:
+      - /var/lib/postgresql
+    networks: [restorenet]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  restore:
+    image: intake-bot:local
+    # The server's settings, for DATA_ENCRYPTION_KEY only: the restore must prove the
+    # documents open with the key the server uses. Everything else is set below.
+    env_file: .env
+    environment:
+      APP_ENV: development
+      DATABASE_HOST: restore-db
+      DATABASE_USER: app
+      DATABASE_NAME: app
+      POSTGRES_PASSWORD: restore-test-only-password
+      FILES_DIR: /restore/files
+      UPLOADS_DIR: /restore/uploads
+      BACKUP_DIR: /restore/backups
+      BACKUP_PRIVATE_KEY: ${BACKUP_PRIVATE_KEY:?the private backup key is needed}
+    tmpfs:
+      - /restore:uid=10001,gid=10001,mode=0700
+      - /tmp:uid=10001,gid=10001,mode=0700
+    networks: [restorenet]
+    depends_on:
+      restore-db:
+        condition: service_healthy
+
+networks:
+  # No route out: the restored data cannot reach Telegram or anything else.
+  restorenet:
+    internal: true

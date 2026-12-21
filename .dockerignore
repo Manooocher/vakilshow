@@ -9,3 +9,6 @@ docs/
 .ruff_cache/
 .pytest_cache/
 data/
+restore-reports/
+*.vkb
+.audit-requirements.txt
