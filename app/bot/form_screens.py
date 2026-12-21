@@ -168,6 +168,7 @@ def document_error(reason: str) -> str:
     texts = {
         "too_big": fa.DOC_TOO_BIG,
         "bad_type": fa.DOC_BAD_TYPE,
+        "active_pdf": fa.DOC_ACTIVE_PDF,
         "limit": fa.DOC_LIMIT,
         "duplicate": fa.DOC_DUPLICATE,
         "download_failed": fa.DOC_DOWNLOAD_FAILED,

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.logging import log_event
 from app.models import INVITABLE_ROLES, Provider, ServiceRequest, StaffInvite, StaffMember
 from app.repositories import staff as repo
+from app.repositories import support as support_repo
 from app.repositories import users as users_repo
 from app.services import notifications
 
@@ -274,6 +275,9 @@ async def deactivate(
         # Cut the link too: only a new lawyer invite for this provider restores it, so a
         # later plain invite does not bring the old cases back (verifier F1).
         provider.staff_member_id = None
+    # Tickets referred to them go back to the shared queue: a later invite of the same
+    # account must not bring them back (security review, slice 6, F1).
+    released = await support_repo.release_assigned(session, target.id)
     await session.flush()
     await repo.audit(
         session,
@@ -284,6 +288,7 @@ async def deactivate(
         details={
             "services_stopped": len(stopped),
             "provider_unlinked": 0 if provider is None else provider.id,
+            "tickets_released": len(released),
         },
     )
     for service_id in stopped:

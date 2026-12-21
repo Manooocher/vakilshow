@@ -25,12 +25,15 @@ def name_context(storage_key: str) -> str:
 
 
 def check(data: bytes, claimed_type: str | None) -> tuple[str, str]:
-    """(content type, "") for an acceptable file, else ("", reason): too_big or bad_type."""
-    content_type = uploads.type_from_content(data)
+    """(content type, "") for an acceptable file, else ("", reason): too_big, bad_type or
+    active_pdf (a PDF with scripts, launch actions or embedded files)."""
     if len(data) > uploads.MAX_DOCUMENT_BYTES:
         return "", "too_big"
+    content_type = uploads.type_from_content(data)
     if content_type is None or (claimed_type is not None and claimed_type != content_type):
         return "", "bad_type"
+    if content_type == uploads.PDF and uploads.pdf_is_active(data):
+        return "", "active_pdf"
     return content_type, ""
 
 

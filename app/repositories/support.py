@@ -3,12 +3,20 @@
 
 from collections.abc import Sequence
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import Select, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Attachment, Notification, StaffMember, SupportMessage, SupportTicket
+from app.models import (
+    Attachment,
+    Notification,
+    ServiceRequest,
+    StaffMember,
+    SupportMessage,
+    SupportTicket,
+)
 from app.repositories.cases import OBSOLETE
 
 LIST_LIMIT = 20
@@ -84,6 +92,15 @@ async def open_count(session: AsyncSession, user_id: int) -> int:
     return int((await session.scalar(stmt)) or 0)
 
 
+def _scoped(stmt: Select[Any], services: set[int] | None) -> Select[Any]:
+    """Only tickets about a request of these services (a lawyer's current services)."""
+    if services is None:
+        return stmt
+    return stmt.join(ServiceRequest, ServiceRequest.id == SupportTicket.request_id).where(
+        ServiceRequest.service_id.in_(services)
+    )
+
+
 async def staff_list(
     session: AsyncSession,
     *,
@@ -91,21 +108,40 @@ async def staff_list(
     assigned_to: int | None,
     only_assigned: bool,
     newest_first: bool,
+    services: set[int] | None = None,
 ) -> Sequence[SupportTicket]:
     stmt = select(SupportTicket).where(SupportTicket.status.in_(statuses))
     if only_assigned:
         stmt = stmt.where(SupportTicket.assigned_staff_id == assigned_to)
+    stmt = _scoped(stmt, services)
     order = SupportTicket.updated_at.desc() if newest_first else SupportTicket.updated_at
     return (await session.scalars(stmt.order_by(order, SupportTicket.id).limit(LIST_LIMIT))).all()
 
 
 async def staff_count(
-    session: AsyncSession, *, statuses: Sequence[str], assigned_to: int | None, only_assigned: bool
+    session: AsyncSession,
+    *,
+    statuses: Sequence[str],
+    assigned_to: int | None,
+    only_assigned: bool,
+    services: set[int] | None = None,
 ) -> int:
-    stmt = select(func.count()).where(SupportTicket.status.in_(statuses))
+    stmt = select(func.count()).select_from(SupportTicket).where(SupportTicket.status.in_(statuses))
     if only_assigned:
         stmt = stmt.where(SupportTicket.assigned_staff_id == assigned_to)
+    stmt = _scoped(stmt, services)
     return int((await session.scalar(stmt)) or 0)
+
+
+async def release_assigned(session: AsyncSession, staff_id: int) -> list[int]:
+    """Unassign every ticket of a member who lost access; returns the ticket ids."""
+    result = await session.execute(
+        update(SupportTicket)
+        .where(SupportTicket.assigned_staff_id == staff_id)
+        .values(assigned_staff_id=None, version=SupportTicket.version + 1)
+        .returning(SupportTicket.id)
+    )
+    return [row[0] for row in result.all()]
 
 
 async def update_ticket(session: AsyncSession, ticket_id: int, **values: object) -> None:

@@ -1,5 +1,7 @@
 """Walk the request form as a person would: by pressing the buttons the bot showed."""
 
+from pathlib import Path
+
 from aiogram.methods import EditMessageText, SendMessage
 from aiogram.types import InlineKeyboardMarkup
 from sqlalchemy import select
@@ -11,8 +13,10 @@ from app.texts import fa
 from tests.conftest import PDF_BYTES
 from tests.harness import FakeTelegram
 
-JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x11" * 2000 + b"\xff\xd9"
-PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 2000
+# Real images (made with Pillow, 48x48 pixels): the content check follows their structure.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+JPEG_BYTES = (FIXTURES / "page.jpg").read_bytes()
+PNG_BYTES = (FIXTURES / "page.png").read_bytes()
 DESCRIPTION = "فروشنده می‌گوید سند تا دو ماه دیگر آماده است و بیعانه را نقد می‌خواهد."
 
 

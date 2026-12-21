@@ -3253,6 +3253,12 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 لطفاً یک دقیقه صبر کنید و دوباره امتحان کنید.
 ```
 
+```fa:DOC_ACTIVE_PDF
+این فایل ذخیره نشد، چون این PDF بخش اجرایی دارد (مثل اسکریپت یا فایل پیوست‌شده) و برای امنیت پذیرفته نمی‌شود.
+
+لطفاً فایل را با گزینهٔ «چاپ به PDF» یا «ذخیره به‌صورت PDF» دوباره بسازید و بفرستید، یا از صفحه‌ها عکس بگیرید.
+```
+
 ## ماشین وضعیت درخواست خدمت (همهٔ ردیف‌ها پیاده‌سازی‌شده: ۱ تا ۹ در برش ۲ و ۳، ۱۰ تا ۱۶ در برش ۴)
 
 وضعیت‌های ماندگار در `service_requests.status`: `pending_review`, `needs_information`, `awaiting_customer_acceptance`, `awaiting_agreement`, `awaiting_payment`, `in_progress`, `delivered`, `closed`، `quote_expired` (منتظر پیشنهاد دوباره، ردیف ۹ و ۱۰)، و پایانی‌ها: `rejected`, `cancelled`, `quote_rejected`, `cancelled_by_office`.

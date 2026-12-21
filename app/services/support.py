@@ -564,7 +564,7 @@ class Support:
         active, else every active OPERATOR, else the OWNER."""
         if ticket.assigned_staff_id is not None:
             assignee = await staff_repo.get(session, ticket.assigned_staff_id)
-            if assignee is not None and assignee.is_active:
+            if assignee is not None and await self.can_see(session, assignee, ticket):
                 return [assignee.user_id]
         operators = await repo.active_with_role(session, "OPERATOR")
         if operators:
@@ -577,12 +577,26 @@ class Support:
         return member.role in (*SEES_ALL, "ADMIN")
 
     @staticmethod
-    def can_see(member: StaffMember, ticket: SupportTicket) -> bool:
+    async def can_see(session: AsyncSession, member: StaffMember, ticket: SupportTicket) -> bool:
+        """OWNER and OPERATOR see every ticket. A lawyer sees one referred to them, and only
+        while its request's service is still theirs: a referral does not outlive the access
+        that justified it (security review, slice 6, F1)."""
         if ticket.status == "draft" or not member.is_active:
             return False
         if member.role in SEES_ALL:
             return True
-        return member.role == "ADMIN" and ticket.assigned_staff_id == member.id
+        if member.role != "ADMIN" or ticket.assigned_staff_id != member.id:
+            return False
+        if ticket.request_id is None:
+            return False
+        request = await cases_repo.get(session, ticket.request_id)
+        return request is not None and await staff_service.can_see(session, member, request)
+
+    async def _lawyer_services(self, session: AsyncSession, member: StaffMember) -> set[int] | None:
+        """None for roles that see every ticket; else the services whose tickets they see."""
+        if member.role in SEES_ALL:
+            return None
+        return await staff_service.case_scope(session, member) or set()
 
     async def _visible(
         self, session: AsyncSession, member: StaffMember, ticket_id: int, *, lock: bool = False
@@ -592,17 +606,22 @@ class Support:
             if current is None or not current.is_active:
                 return None
         ticket = await repo.get(session, ticket_id, lock=lock)
-        if ticket is None or not self.can_see(member, ticket):
+        if ticket is None or not await self.can_see(session, member, ticket):
             log_event(logger, "ticket.access_denied", staff_id=member.id, ticket_id=ticket_id)
             return None
         return ticket
 
     async def overview(self, session: AsyncSession, member: StaffMember) -> StaffOverview:
         only = member.role not in SEES_ALL
+        services = await self._lawyer_services(session, member)
 
         async def count(statuses: Sequence[str], mine: bool) -> int:
             return await repo.staff_count(
-                session, statuses=statuses, assigned_to=member.id, only_assigned=only or mine
+                session,
+                statuses=statuses,
+                assigned_to=member.id,
+                only_assigned=only or mine,
+                services=services,
             )
 
         result = StaffOverview(
@@ -631,6 +650,7 @@ class Support:
             assigned_to=member.id,
             only_assigned=member.role not in SEES_ALL or name == "mine",
             newest_first=name == "closed",
+            services=await self._lawyer_services(session, member),
         )
         await session.commit()
         return found
@@ -658,7 +678,7 @@ class Support:
     async def find(self, session: AsyncSession, member: StaffMember, code: str) -> int | None:
         ticket = await repo.by_code(session, code.strip().upper())
         await session.commit()
-        if ticket is None or not self.can_see(member, ticket):
+        if ticket is None or not await self.can_see(session, member, ticket):
             log_event(logger, "ticket.search_not_found", staff_id=member.id)
             return None
         return ticket.id
@@ -677,7 +697,7 @@ class Support:
             attachment is None
             or ticket is None
             or attachment.status != "accepted"
-            or not self.can_see(member, ticket)
+            or not await self.can_see(session, member, ticket)
         ):
             if attachment is not None:
                 await cases_repo.log_document_access(session, attachment.id, member.id, "denied")
@@ -894,4 +914,6 @@ async def recipient_sees(session: AsyncSession, user_id: int, ticket_id: int) ->
     worker to retarget notices to someone who left)."""
     member = await staff_service.active(session, user_id)
     ticket = await repo.get(session, ticket_id)
-    return member is not None and ticket is not None and Support.can_see(member, ticket)
+    return (
+        member is not None and ticket is not None and await Support.can_see(session, member, ticket)
+    )

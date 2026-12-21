@@ -29,10 +29,11 @@ async def show(
     session: AsyncSession,
     rendered: tuple[str, InlineKeyboardMarkup | None],
 ) -> None:
-    """Edit the message the button belongs to (it was sent protected). If that is not
-    possible, send the screen as a new protected message."""
+    """Edit the message the button belongs to when it is itself protected (a staff screen).
+    A button under anything else (a plain notice) gets a new protected message, so the
+    screen is neither forwardable nor kept past 24 hours (security review, slice 6, F2)."""
     text, markup = rendered
-    if isinstance(callback.message, Message):
+    if isinstance(callback.message, Message) and callback.message.has_protected_content:
         try:
             await callback.message.edit_text(text, reply_markup=markup)
             return
