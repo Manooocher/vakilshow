@@ -267,6 +267,8 @@
 | AC-28 | `docs/runbooks/continuity.md`؛ `tests/test_offline_copy.py`: `test_the_page_holds_nothing_readable_and_opens_with_the_password` (کد، تلفن و نام وکیل در فایل نیست؛ ۶۰۰٬۰۰۰ تکرار؛ رمز نادرست رد)، `test_the_owner_gets_a_copy_from_the_panel` (بدون `protect_content`؛ ردیف `offline_copies` و `access_logs`)، `test_without_a_password_there_is_no_copy`، `test_the_daily_copy_goes_only_when_the_list_changed`، `test_the_cli_writes_a_private_copy_and_logs_it`، `test_the_cli_retention_dry_run_changes_nothing`، `test_a_short_offline_password_is_refused`؛ `test_the_pages_own_script_decrypts_it` در image آزمون skip می‌شود (Node ندارد) و روی میزبان با `tests/offline_js_check.py` اجرا شد (جدول پایین). رضایت نسخه‌دار تماس: `phone_contact` نسخهٔ ۱ از برش ۳ (`tests/test_quotes.py::test_accept_then_share_own_phone`)؛ تلفن فقط با همین رضایت در نسخهٔ آفلاین می‌آید |
 | AC-03 | `tests/test_privacy.py::test_every_deletion_screen_leads_back_to_the_menu` (ح۲ → ح۱ → منو، `/privacy`، `/menu`)؛ صفحهٔ «اطلاعات شما حذف شد» دکمهٔ منوی اصلی دارد (`test_deletion_erases_…`)؛ صفحه‌های پنل مالک «بازگشت» و «پنل کارکنان» دارند (`test_views_and_refusals_…`)؛ `tests/test_navigation.py` با صفحهٔ حریم خصوصی تازه |
 
+پس از بازبینی verifier: `tests/test_privacy.py::test_an_expired_offer_is_cancelled_with_what_staff_were_writing` (F1، F6؛ پرسش و پاسخ، دامنهٔ پیشنهاد و ورودی نیمه‌کارهٔ وکیل پاک می‌شوند)، `tests/test_retention.py::test_an_expired_offer_stays_open` (F1)، `test_a_draft_ticket_being_written_is_kept` (F9)، `test_an_erased_result_is_not_sent_and_staff_see_the_skeleton` با تلفن، پرداخت پیش از شروع و نتیجه (F5: تلفن از DB در نسخهٔ آفلاین، سپس `contact_details`، `scope_enc`، `reference_enc`، `note_enc` و `reason_enc` پاک)، `tests/test_offline_copy.py::test_the_service_itself_refuses_other_roles` (F2: وکیل، اپراتور و OWNER غیرفعال در خود service)، `test_the_cli_export_to_stdout_holds_only_the_page` (F3)، `test_uploads_and_free_files_must_be_separate_folders` (F12). سه تست F1 و F9 و تست F3 با کد پیش از اصلاح اجرا شدند و شکست خوردند.
+
 مدرک‌های دیگر: `tests/test_access_log.py`: `test_the_staff_home_is_protected_and_deleted_later` (F15)، `test_the_48_hour_limit_counts_from_the_send_time` (F13)، `test_slice_5_buttons_fit_in_64_bytes`؛ `tests/test_notifications.py::test_protected_messages_are_deleted_after_a_day` با `sent_at`.
 
 | تاریخ | فرمان | نتیجه |
@@ -278,6 +280,25 @@
 | ۱۴۰۵/۰۹/۳۰ | `uv run python -m tests.offline_js_check ~/.nvm/versions/node/v22.23.5/bin/node` (میزبان) | `decrypted 1 row(s); wrong password refused`: اسکریپت خود صفحه با WebCrypto ِNode 22 فایل را باز کرد |
 | ۱۴۰۵/۰۹/۳۰ | تمرین runbook: فایل `test_the_cli_writes_a_private_copy_and_logs_it` با `--basetemp` نگه داشته و با Node باز شد | فایل 0600، ۳۹۴۹ بایت؛ با رمز ۱ ردیف و ۷ ستون؛ با رمز نادرست `WRONG`؛ کد پیگیری در متن فایل نیست. با `.env` توسعه ممکن نبود: آن `.env` توکن، شناسهٔ مالک و کلید واقعی ندارد |
 | ۱۴۰۵/۰۹/۳۰ | `docker compose run --rm bot python -m app.cli check-config` | exit 1؛ ۱۰ مورد: TODO_OWNER در چهار متن (`PRIVACY` دیگر نه؛ A-41)، ۲ فایل نمونه، رمز DB توسعه، سه مدت نگهداری، `OFFLINE_COPY_PASSWORD` |
+| ۱۴۰۵/۰۹/۳۰ | `make check` پس از رفع یافته‌های verifier | exit 0؛ `119 files already formatted`؛ ruff `All checks passed!`؛ mypy strict `Success: no issues found in 116 source files`؛ `387 passed, 1 skipped in 238.03s` |
+| ۱۴۰۵/۰۹/۳۰ | همان رفت‌وبرگشت migration | exit 0؛ `0007 (head)` (این اصلاح‌ها migration تازه ندارند) |
+
+بازبینی `verifier` (یک بار، ۱۴۰۵/۰۹/۳۰، روی `3f1bd50`): یک P0، یک P1 و ده P2. verifier خودش `make check` (`379 passed, 1 skipped`)، رفت‌وبرگشت migration و بررسی Node را اجرا کرد و F1 و F3 را با تست موقتی که بعد پاک کرد بازتولید کرد.
+
+| یافته | رفع |
+|---|---|
+| F1 (P0): `quote_expired` پایان‌یافته حساب می‌شد، در حالی که وکیل می‌تواند دوباره پیشنهاد بدهد. حذف آن را لغو نمی‌کرد و وکیل باخبر نمی‌شد، پاک‌سازی محتوایش را پاک می‌کرد و در نسخهٔ آفلاین نمی‌آمد | به گروه «در بررسی» رفت؛ A-37، flows.md (و فهرست وضعیت‌های پایانی آن که از برش ۳ نادرست بود) و runbook اصلاح شد؛ دو تست |
+| F2 (P1): فهرست پرونده‌های باز با تلفن‌ها در service نقش را نمی‌سنجید | `open_cases` خواننده می‌گیرد: OWNER فعال، `"bot"` یا `"server"`؛ ردشدن در `access_logs`؛ تست در سطح service برای پنل، گزارش و فهرست |
+| F3: `export-open-cases -` خط گزارش را ته صفحه می‌نوشت و فایل با umask پیش‌فرض ساخته می‌شد | گزارش فرمان به stderr؛ runbook با `umask 077`؛ تست |
+| F4: اثر انگشت نسخهٔ آفلاین با HMAC سریع، حدس رمز را از روی نسخه‌ای از DB آسان می‌کرد | کلید HMAC با PBKDF2 ۶۰۰٬۰۰۰ تکراری؛ در thread جدا |
+| F5: تست‌ها بیشتر ستون‌های پاک‌شده را نمی‌سنجیدند | تست‌های بالا |
+| F6: ورودی نیمه‌کارهٔ کارکنان دربارهٔ درخواست یا تیکت پاک‌شده می‌ماند | با محتوای درخواست یا تیکت پاک می‌شود؛ تست |
+| F7: حذف با کارهای هم‌زمان خود شخص قفل مشترک ندارد (بازتولید نشده) | در backlog و بازبینی تهدید |
+| F8: ردشدن در handler در `access_logs` نمی‌آید؛ دو بار زدن دو نسخه می‌فرستد | متن بازبینی تهدید دقیق شد؛ backlog |
+| F9: پاک‌سازی می‌توانست پیش‌نویس تیکتی را که شخص هنوز می‌نوشت پاک کند | متن و فایل تازهٔ پیش‌نویس هم «در حال استفاده» است؛ تست |
+| F10: flows.md ارسال دوبارهٔ خودکار پس از شکست دکمهٔ مالک را وعده می‌داد | متن مطابق کد شد |
+| F11: نسخه‌های آفلاین رسیده کد درخواست لغوشده را تا نسخهٔ بعد دارند؛ `delivered` هرگز بسته نمی‌شود | یک سطر به `DELETE_CONFIRM`؛ `delivered` در backlog برای تصمیم مالک |
+| F12: یکی‌بودن `UPLOADS_DIR` و `FILES_DIR` فایل‌های رایگان را به پاک‌سازی می‌داد | تنظیمات آن را رد می‌کند؛ تست |
 
 ### آزمون دستی برش ۵ در تلگرام (به‌عهدهٔ مالک)
 
