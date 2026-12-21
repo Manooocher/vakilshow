@@ -44,6 +44,9 @@ async def production_problems(settings: CoreSettings, session: AsyncSession) -> 
         problems.append(f"{providers} sample lawyer(s) provide an active service")
     if settings.postgres_password.get_secret_value() == DEV_DB_PASSWORD:
         problems.append("the development database password is in use")
+    problems += [f"{name} is not set (OD_D13)" for name in settings.retention_unset()]
+    if settings.offline_copy_password is None:
+        problems.append("OFFLINE_COPY_PASSWORD is not set (offline copy of open cases)")
     if isinstance(settings, Settings):
         key = decode_key(settings.data_encryption_key.get_secret_value())
         if hashlib.sha256(key).hexdigest() in PUBLISHED_TEST_KEYS:

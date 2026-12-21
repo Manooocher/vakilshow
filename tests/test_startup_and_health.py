@@ -3,7 +3,7 @@
 import io
 import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from pydantic import SecretStr
@@ -30,13 +30,20 @@ async def test_production_problems_list_owner_content_samples_and_dev_password(
     )
     problems = await production_problems(dev, session)
     assert any("WELCOME" in p for p in problems)
-    assert any("PRIVACY" in p for p in problems)
+    # Slice 5: retention periods (OD_D13) and the offline copy password are the OWNER's.
+    for name in (
+        "RETENTION_DRAFT_DAYS",
+        "RETENTION_FINISHED_DAYS",
+        "RETENTION_TICKET_DAYS",
+        "OFFLINE_COPY_PASSWORD",
+    ):
+        assert any(name in p for p in problems), name
     assert any("sample" in p for p in problems)
     assert any("development database password" in p for p in problems)
 
 
 def test_owner_markers_are_found() -> None:
-    assert {"WELCOME", "PRIVACY"} <= set(texts_with_marker())
+    assert {"WELCOME", "INTAKE_TERMS"} <= set(texts_with_marker())
 
 
 async def test_production_refuses_to_start_before_touching_telegram(
@@ -81,8 +88,7 @@ async def _no_problems(*args: object) -> list[str]:
     return []
 
 
-def beat(started_ago: int, beat_ago: int, tg_ago: int | None) -> ServiceHeartbeat:
-    now = heartbeat.now_utc()
+def beat(started_ago: int, beat_ago: int, tg_ago: int | None, now: datetime) -> ServiceHeartbeat:
     return ServiceHeartbeat(
         name="bot",
         started_at=now - timedelta(seconds=started_ago),
@@ -92,18 +98,22 @@ def beat(started_ago: int, beat_ago: int, tg_ago: int | None) -> ServiceHeartbea
 
 
 @pytest.mark.parametrize(
-    ("record", "expected"),
+    ("ages", "expected"),
     [
         (None, ["no heartbeat recorded"]),
-        (beat(600, 10, 30), []),
-        (beat(30, 10, None), []),  # just started: Telegram not checked yet
-        (beat(600, 400, 30), ["heartbeat is stale"]),
-        (beat(600, 10, None), ["telegram unreachable"]),
-        (beat(3600, 10, 900), ["telegram unreachable"]),
+        ((600, 10, 30), []),
+        ((30, 10, None), []),  # just started: Telegram not checked yet
+        ((600, 400, 30), ["heartbeat is stale"]),
+        ((600, 10, None), ["telegram unreachable"]),
+        ((3600, 10, 900), ["telegram unreachable"]),
     ],
 )
-def test_health_problems(record: ServiceHeartbeat | None, expected: list[str]) -> None:
-    assert heartbeat.health_problems(record, heartbeat.now_utc()) == expected
+def test_health_problems(ages: tuple[int, int, int | None] | None, expected: list[str]) -> None:
+    # The record is built when the test runs, not when tests are collected: in a long run
+    # "started 30 seconds ago" would otherwise be minutes old.
+    now = heartbeat.now_utc()
+    record = None if ages is None else beat(*ages, now)
+    assert heartbeat.health_problems(record, now) == expected
 
 
 async def test_startup_reports_gap_and_possible_update_loss(

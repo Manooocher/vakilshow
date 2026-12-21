@@ -12,6 +12,7 @@ from app.crypto import Cipher, decode_key
 
 _TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
 _SOURCE_FORMAT = re.compile(r"[a-z][a-z0-9_]{0,31}")
+MIN_OFFLINE_PASSWORD = 12
 DEV_DB_PASSWORD = "dev-only-password"  # noqa: S105  # local Docker network only; refused in production
 
 
@@ -30,6 +31,21 @@ class CoreSettings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Deep-link source codes the bot records, comma separated. Others are stored as "other".
     referral_sources: str = "tg_channel,ig_bio,offline_event"
+    # Retention in days (OD_D13, the OWNER's decision; BRIEF §28: no period without legal
+    # review). Unset: nothing is erased automatically, and production does not start.
+    retention_draft_days: int | None = Field(default=None, ge=1, le=36500)
+    retention_finished_days: int | None = Field(default=None, ge=1, le=36500)
+    retention_ticket_days: int | None = Field(default=None, ge=1, le=36500)
+    # The OWNER opens the offline copy of open cases with this password (docs/runbooks/
+    # continuity.md). Unset: no offline copy, and production does not start.
+    offline_copy_password: SecretStr | None = None
+
+    @field_validator("offline_copy_password")
+    @classmethod
+    def _offline_password(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < MIN_OFFLINE_PASSWORD:
+            raise ValueError(f"at least {MIN_OFFLINE_PASSWORD} characters")
+        return value
 
     @field_validator("referral_sources")
     @classmethod
@@ -39,11 +55,18 @@ class CoreSettings(BaseSettings):
                 raise ValueError("source codes are lowercase letters, digits and _")
         return value
 
+    def retention_unset(self) -> list[str]:
+        names = ("retention_draft_days", "retention_finished_days", "retention_ticket_days")
+        return [name.upper() for name in names if getattr(self, name) is None]
+
     def allowed_sources(self) -> frozenset[str]:
         return frozenset(c.strip() for c in self.referral_sources.split(",") if c.strip())
 
     def secrets(self) -> list[str]:
-        return [self.postgres_password.get_secret_value()]
+        offline = self.offline_copy_password
+        return [self.postgres_password.get_secret_value()] + (
+            [] if offline is None else [offline.get_secret_value()]
+        )
 
     def database_url(self) -> URL:
         return URL.create(
@@ -87,7 +110,11 @@ class Settings(CoreSettings):
         )
 
     def secrets(self) -> list[str]:
-        extra = [self.bot_token, self.telegram_proxy_url, self.data_encryption_key]
+        extra = [
+            self.bot_token,
+            self.telegram_proxy_url,
+            self.data_encryption_key,
+        ]
         return super().secrets() + [v.get_secret_value() for v in extra if v is not None]
 
     @property
