@@ -74,6 +74,7 @@ async def test_question_round_trip(
     assert request.status == "needs_information"
     [info] = await rows(session, InformationRequest)
     assert info.status == "open"
+    assert info.question_enc is not None
     assert QUESTION.encode() not in info.question_enc
     assert cipher.decrypt_text(info.question_enc, question_context(request.id)) == QUESTION
     [event] = [e for e in await rows(session, RequestStatusEvent) if e.actor_type == "staff"]

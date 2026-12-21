@@ -51,11 +51,14 @@ class User(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False)
+    # NULL once the person deleted their data (status 'deleted'); a later visit makes a new
+    # row.
+    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="active")
     first_source_code: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = _now()
     last_seen_at: Mapped[datetime] = _now()
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ReferralEvent(Base):
@@ -315,11 +318,13 @@ class ServiceRequest(Base):
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     form_version: Mapped[int] = mapped_column(Integer, nullable=False)
-    answers_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    # NULL once the content was erased (retention or the person's deletion; erased_at).
+    answers_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     deadline_declared: Mapped[bool] = mapped_column(Boolean, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     submitted_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RequestStatusEvent(Base):
@@ -514,7 +519,7 @@ class InformationRequest(Base):
     asked_by: Mapped[int] = mapped_column(
         ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
     )
-    question_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    question_enc: Mapped[bytes | None] = mapped_column(LargeBinary)  # NULL: erased
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open")
     answer_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     asked_at: Mapped[datetime] = _now()
@@ -547,7 +552,7 @@ class Quote(Base):
     )
     amount: Mapped[int] = mapped_column(BigInteger, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="IRT")
-    scope_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    scope_enc: Mapped[bytes | None] = mapped_column(LargeBinary)  # NULL: erased
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="sent")
     created_by: Mapped[int] = mapped_column(
@@ -619,7 +624,7 @@ class Payment(Base):
         ForeignKey("service_requests.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="verified")
-    reference_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    reference_enc: Mapped[bytes | None] = mapped_column(LargeBinary)  # NULL: erased
     verified_by: Mapped[int] = mapped_column(
         ForeignKey("staff_members.id", ondelete="RESTRICT"), nullable=False
     )
@@ -685,6 +690,7 @@ class SupportTicket(Base):
     created_at: Mapped[datetime] = _now()
     updated_at: Mapped[datetime] = _now()
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    erased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SupportMessage(Base):
@@ -707,7 +713,7 @@ class SupportMessage(Base):
     sender_staff_id: Mapped[int | None] = mapped_column(
         ForeignKey("staff_members.id", ondelete="RESTRICT")
     )
-    body_enc: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    body_enc: Mapped[bytes | None] = mapped_column(LargeBinary)  # NULL: erased
     # input:{pending_input_id}: the draft a message was sent from. A second send of the same
     # draft (a double tap, a redelivered update) is refused here (verifier slice 4, F-1).
     idempotency_key: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
@@ -785,6 +791,8 @@ class PendingMessageDeletion(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # When Telegram took the message: the 48-hour limit on deleting counts from here (F13).
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     delete_due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -808,4 +816,82 @@ class AuditLog(Base):
     details: Mapped[dict[str, int | str]] = mapped_column(
         JSONB, nullable=False, server_default="{}"
     )
+    created_at: Mapped[datetime] = _now()
+
+
+class AccessLog(Base):
+    """Append-only: a staff member saw a case or a ticket, or an offline copy was made
+    (verifier F11; AC-21). Document views stay in document_access_logs. Ids only."""
+
+    __tablename__ = "access_logs"
+    __table_args__ = (
+        CheckConstraint("actor IN ('staff', 'bot', 'server')", name="actor"),
+        CheckConstraint("(actor = 'staff') = (staff_id IS NOT NULL)", name="staff_actor"),
+        CheckConstraint("target_type IN ('request', 'ticket', 'offline_copy')", name="target_type"),
+        CheckConstraint("result IN ('shown', 'denied')", name="result"),
+        Index("ix_access_logs_target", "target_type", "target_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    actor: Mapped[str] = mapped_column(String(16), nullable=False)
+    staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT"), index=True
+    )
+    target_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(BigInteger)
+    result: Mapped[str] = mapped_column(String(16), nullable=False, server_default="shown")
+    occurred_at: Mapped[datetime] = _now()
+
+
+class ErasureRecord(Base):
+    """What was erased, why and when: retention evidence. One row per thing erased, so
+    erasing twice is refused by the database."""
+
+    __tablename__ = "erasure_records"
+    __table_args__ = (
+        UniqueConstraint("kind", "target_id"),
+        CheckConstraint("kind IN ('user', 'request', 'ticket', 'draft')", name="kind"),
+        CheckConstraint("reason IN ('person', 'retention')", name="reason"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reason: Mapped[str] = mapped_column(String(16), nullable=False)
+    erased_at: Mapped[datetime] = _now()
+
+
+class RetentionRun(Base):
+    """One run of the automatic clean-up and what it removed."""
+
+    __tablename__ = "retention_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    drafts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    requests: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    tickets: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    inputs: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    files: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+
+class OfflineCopy(Base):
+    """An encrypted offline copy of the open cases sent to the OWNER (AC-28). The
+    fingerprint of its content tells whether the list changed since."""
+
+    __tablename__ = "offline_copies"
+    __table_args__ = (
+        CheckConstraint("trigger IN ('owner', 'daily', 'server')", name="trigger"),
+        CheckConstraint("status IN ('sent', 'failed')", name="status"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(16), nullable=False)
+    staff_id: Mapped[int | None] = mapped_column(
+        ForeignKey("staff_members.id", ondelete="RESTRICT")
+    )
+    open_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = _now()

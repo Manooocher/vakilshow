@@ -135,6 +135,7 @@ async def test_full_flow_records_one_request_with_a_tracking_code(
     assert doc.request_id == request.id
     assert doc.draft_id is None
 
+    assert request.answers_enc is not None
     answers = json.loads(
         cipher.decrypt(request.answers_enc, request_context(request.tracking_code))
     )
@@ -719,6 +720,7 @@ async def test_review_of_the_longest_description_fits_in_one_message(
     assert fa.INTAKE_TERMS in review
     await press(tg, 111, fa.BTN_SUBMIT)
     [request] = await requests(session)
+    assert request.answers_enc is not None
     answers = json.loads(
         cipher.decrypt(request.answers_enc, request_context(request.tracking_code))
     )

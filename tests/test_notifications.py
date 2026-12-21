@@ -197,11 +197,12 @@ async def test_protected_messages_are_deleted_after_a_day(
         await tg.press(LAWYER_TG, case_button(request.id))
     deletions = await rows(session, PendingMessageDeletion)
     assert len(deletions) == 3
-    # One was deleted by hand meanwhile; one is too old for Telegram.
+    # One was deleted by hand meanwhile; one is too old for Telegram (sent 49 hours ago:
+    # the limit counts from the send time, F13).
     await session.execute(
         update(PendingMessageDeletion)
         .where(PendingMessageDeletion.id == deletions[2].id)
-        .values(delete_due_at=later(hours=-25))
+        .values(sent_at=later(hours=-49), delete_due_at=later(hours=-25))
     )
     await session.commit()
     tg.clear()

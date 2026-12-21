@@ -122,6 +122,7 @@ async def test_new_ticket_steps_encryption_and_staff_notice(
     assert ticket.status == "open"
     assert ticket.ticket_code.startswith("S-")
     [message] = await rows(session, SupportMessage)
+    assert message.body_enc is not None
     assert MESSAGE.encode() not in message.body_enc
     assert cipher.decrypt_text(message.body_enc, body_context(ticket.id)) == MESSAGE
     files = [a for a in await rows(session, Attachment) if a.ticket_id == ticket.id]

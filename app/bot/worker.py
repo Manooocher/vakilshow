@@ -20,9 +20,11 @@ from aiogram.exceptions import (
     TelegramForbiddenError,
     TelegramRetryAfter,
 )
+from aiogram.types import BufferedInputFile
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot import case_screens as cs
+from app.bot import offline_copy, privacy_screens
 from app.crypto import Cipher
 from app.logging import log_event
 from app.models import Notification, ServiceRequest, User
@@ -31,6 +33,7 @@ from app.repositories import outbox as repo
 from app.repositories import staff as staff_repo
 from app.repositories import users as users_repo
 from app.services import cases, heartbeat, notices, notifications, reminders, support
+from app.services.privacy import Privacy
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +119,7 @@ async def _deliver_one(
         return False
     content = await notices.content(session, cipher, notification)
     await session.commit()
-    if recipient is None or content is None:
+    if recipient is None or recipient.telegram_user_id is None or content is None:
         await _finish(session, notification_id, "failed", "missing")
         return False
     text, markup = cs.notice(content)
@@ -195,15 +198,16 @@ async def delete_due_messages(
     """Delete protected messages whose 24 hours are over. Returns how many were deleted."""
     async with sessionmaker() as session:
         due = await repo.due_deletions(session, now, BATCH)
-        claimed = [(d.id, d.chat_id, d.message_id, d.delete_due_at, d.attempts + 1) for d in due]
+        # The 48-hour limit counts from the real send time, not from the due time that
+        # leases and retries move (F13).
+        claimed = [(d.id, d.chat_id, d.message_id, d.sent_at, d.attempts + 1) for d in due]
         for deletion_id, _, _, _, attempts in claimed:
             await repo.update_deletion(
                 session, deletion_id, attempts=attempts, delete_due_at=now + LEASE
             )
         await session.commit()
         deleted = 0
-        for deletion_id, chat_id, message_id, due_at, attempts in claimed:
-            sent_at = due_at - notifications.MESSAGE_LIFETIME
+        for deletion_id, chat_id, message_id, sent_at, attempts in claimed:
             if now - sent_at >= notifications.DELETE_LIMIT:
                 result = "too_old"
             else:
@@ -236,6 +240,64 @@ async def delete_due_messages(
     return deleted
 
 
+async def daily_offline_copy(
+    bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], privacy: Privacy, now: datetime
+) -> bool:
+    """Send every active OWNER the offline copy when the open cases changed (AC-28; flows.md
+    ک۵۰). Checked hourly; a failed send is tried again the next hour. True if sent."""
+    password = privacy.offline_password
+    if password is None:
+        return False
+    async with sessionmaker() as session:
+        rows = await privacy.open_cases(session)
+        digest = offline_copy.digest(rows, password)
+        if not await privacy.daily_copy_due(session, digest, now):
+            return False
+        chats = await privacy.owner_chats(session)
+        if not chats:
+            return False
+        page = await asyncio.to_thread(offline_copy.render, rows, password, now)
+        any_sent = False
+        for staff_id, chat in chats:
+            try:
+                await bot.send_document(
+                    chat,
+                    BufferedInputFile(page, filename=offline_copy.filename(now)),
+                    caption=privacy_screens.offline_caption(now, len(rows), daily=True),
+                )
+                sent = True
+            except TelegramAPIError as exc:
+                sent = False
+                log_event(
+                    logger,
+                    "offline_copy.send_failed",
+                    level=logging.WARNING,
+                    staff_id=staff_id,
+                    error=type(exc).__name__,
+                )
+            any_sent = any_sent or sent
+            await privacy.record_offline_copy(
+                session,
+                trigger="daily",
+                staff_id=staff_id,
+                open_count=len(rows),
+                digest=digest,
+                sent=sent,
+            )
+    return any_sent
+
+
+async def privacy_jobs(
+    bot: Bot, sessionmaker: async_sessionmaker[AsyncSession], privacy: Privacy, now: datetime
+) -> None:
+    """Hourly: the retention sweep once a day, and the offline copy when it is due."""
+    async with sessionmaker() as session:
+        due = await privacy.sweep_due(session, now)
+    if due:
+        await privacy.sweep(sessionmaker, now)
+    await daily_offline_copy(bot, sessionmaker, privacy, now)
+
+
 async def run_once(
     bot: Bot,
     sessionmaker: async_sessionmaker[AsyncSession],
@@ -243,6 +305,7 @@ async def run_once(
     now: datetime,
     *,
     reminders_due: bool = False,
+    privacy: Privacy | None = None,
 ) -> None:
     async with sessionmaker() as session:
         await cases.expire_due(session, now)
@@ -250,6 +313,8 @@ async def run_once(
             await reminders.licence_reminders(session, now)
     await deliver_due(bot, sessionmaker, cipher, now)
     await delete_due_messages(bot, sessionmaker, now)
+    if reminders_due and privacy is not None:
+        await privacy_jobs(bot, sessionmaker, privacy, now)
 
 
 async def run(
@@ -257,13 +322,14 @@ async def run(
     sessionmaker: async_sessionmaker[AsyncSession],
     cipher: Cipher,
     stop: asyncio.Event,
+    privacy: Privacy | None = None,
 ) -> None:
     last_reminders: datetime | None = None
     while not stop.is_set():
         now = heartbeat.now_utc()
         due = last_reminders is None or now - last_reminders >= REMINDER_INTERVAL
         try:
-            await run_once(bot, sessionmaker, cipher, now, reminders_due=due)
+            await run_once(bot, sessionmaker, cipher, now, reminders_due=due, privacy=privacy)
             if due:
                 last_reminders = now
         except Exception as exc:  # the loop must survive; logged by event name only

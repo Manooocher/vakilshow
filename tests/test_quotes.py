@@ -109,6 +109,7 @@ async def test_quote_steps_and_offer_to_the_customer(
     assert request.status == "awaiting_customer_acceptance"
     [offer] = await rows(session, Quote)
     assert (offer.amount, offer.currency, offer.status) == (15_000_000, "IRT", "sent")
+    assert offer.scope_enc is not None
     assert cipher.decrypt_text(offer.scope_enc, scope_context(request.id)) == SCOPE
     days = (offer.expires_at - offer.created_at).total_seconds() / 86400
     assert 6.99 < days < 7.01

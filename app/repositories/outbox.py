@@ -51,11 +51,11 @@ async def update_notification(
 
 
 async def schedule_deletion(
-    session: AsyncSession, chat_id: int, message_id: int, due_at: datetime
+    session: AsyncSession, chat_id: int, message_id: int, sent_at: datetime, due_at: datetime
 ) -> None:
     await session.execute(
         insert(PendingMessageDeletion)
-        .values(chat_id=chat_id, message_id=message_id, delete_due_at=due_at)
+        .values(chat_id=chat_id, message_id=message_id, sent_at=sent_at, delete_due_at=due_at)
         .on_conflict_do_nothing(index_elements=["chat_id", "message_id"])
     )
 

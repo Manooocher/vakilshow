@@ -74,3 +74,9 @@ class Cipher:
 
     def decrypt_text(self, blob: bytes, context: str) -> str:
         return self.decrypt(blob, context).decode("utf-8")
+
+    def erasable_text(self, blob: bytes | None, context: str) -> str:
+        """Text of a column that is NULL once its content was erased (slice 5): "" then.
+        Callers that show erased records check erased_at first; this only keeps a race
+        with the clean-up from failing."""
+        return "" if blob is None else self.decrypt_text(blob, context)

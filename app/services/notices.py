@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crypto import Cipher
-from app.models import Notification
+from app.models import Notification, User
 from app.persian import tehran_today
 from app.repositories import cases as repo
 from app.repositories import staff as staff_repo
@@ -75,6 +75,21 @@ async def obsolete(session: AsyncSession, notification: Notification) -> bool:
     person cancelled the request): sending it would invite an answer that cannot be given
     (verifier slice 4, F-2)."""
     params = notification.params
+    recipient = await session.get(User, notification.recipient_user_id)
+    if recipient is None or recipient.status == "deleted":
+        return True  # the person deleted their data (slice 5)
+    if notification.request_id is not None:
+        request = await repo.get(session, notification.request_id)
+        # Messages to the person about an erased request; staff still hear of it.
+        if (
+            request is not None
+            and request.erased_at is not None
+            and request.user_id == notification.recipient_user_id
+        ):
+            return True
+    if notification.template_key == "support_reply":
+        message = await support_repo.message(session, int(params.get("message_id", 0)))
+        return message is not None and message.body_enc is None
     if notification.template_key == "quote_offer":
         offer = await repo.quote(session, int(params.get("quote_id", 0)))
         return offer is not None and offer.status != "sent"
@@ -105,7 +120,7 @@ async def content(
             request_id=request.id,
             code=request.tracking_code,
             info_id=info.id,
-            question=cipher.decrypt_text(info.question_enc, question_context(request.id)),
+            question=cipher.erasable_text(info.question_enc, question_context(request.id)),
         )
     if template == "quote_offer":
         offer = await repo.quote(session, int(params.get("quote_id", 0)))
@@ -118,7 +133,7 @@ async def content(
             code=request.tracking_code,
             quote_id=offer.id,
             amount=offer.amount,
-            scope=cipher.decrypt_text(offer.scope_enc, scope_context(request.id)),
+            scope=cipher.erasable_text(offer.scope_enc, scope_context(request.id)),
             expires_at=offer.expires_at,
         )
     if template in (*TICKET_STAFF_TEMPLATES, *TICKET_CUSTOMER_TEMPLATES):
@@ -157,7 +172,7 @@ async def _ticket_content(
         if message is None:
             return None
         ticket_id = message.ticket_id
-        text = cipher.decrypt_text(message.body_enc, body_context(ticket_id))
+        text = cipher.erasable_text(message.body_enc, body_context(ticket_id))
     else:
         ticket_id = int(params.get("ticket_id", 0))
     ticket = await support_repo.get(session, ticket_id)

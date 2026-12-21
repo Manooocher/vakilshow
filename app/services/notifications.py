@@ -86,7 +86,7 @@ def next_attempt(attempts: int, now: datetime) -> datetime | None:
 async def schedule_deletion(
     session: AsyncSession, chat_id: int, message_id: int, now: datetime
 ) -> None:
-    await repo.schedule_deletion(session, chat_id, message_id, now + MESSAGE_LIFETIME)
+    await repo.schedule_deletion(session, chat_id, message_id, now, now + MESSAGE_LIFETIME)
 
 
 async def record_protected_message(

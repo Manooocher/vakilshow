@@ -82,6 +82,7 @@ async def test_user_profile_is_not_stored(tg: FakeTelegram, session: AsyncSessio
         "first_source_code",
         "created_at",
         "last_seen_at",
+        "erased_at",  # when the person deleted their data (slice 5)
     }
 
 

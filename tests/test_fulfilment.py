@@ -131,6 +131,7 @@ async def test_full_path_each_step_has_its_event_and_notice(
     await record_payment(tg, request.id)
     assert (await refreshed(session, request)).status == "in_progress"
     [payment] = await rows(session, Payment)
+    assert payment.reference_enc is not None
     assert REFERENCE.encode() not in payment.reference_enc
     assert cipher.decrypt_text(payment.reference_enc, reference_context(request.id)) == REFERENCE
     await run_worker(tg, sessionmaker, cipher)
