@@ -11,6 +11,7 @@ from html import escape
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.bot import backup_text
 from app.bot.callbacks import (
     CancelAct,
     CancelRequest,
@@ -185,6 +186,7 @@ def staff_home(
             [_s(fa.BTN_STAFF_LAWYERS, StaffAct.LAWYERS)],
             [_s(fa.BTN_STAFF_TEAM, StaffAct.TEAM)],
             [_s(fa.BTN_STAFF_PRIVACY, StaffAct.PRIVACY)],
+            [_s(fa.BTN_STAFF_BACKUP, StaffAct.BACKUP)],
         ]
     rows.append([_nav(fa.BTN_MAIN_MENU, Screen.HOME)])
     return text, _markup(*rows)
@@ -904,6 +906,17 @@ def _bot_down(content: Content) -> str:
     return text
 
 
+def _backup_notice(content: Content) -> str:
+    last = backup_text.last_good(content.since, content.size, content.records, content.files)
+    if content.template == "backup_stale":
+        return fa.BACKUP_STALE_NOTICE.format(hours=fa_digits(content.hours), last=last)
+    if content.until is None:  # impossible: a failed run has its end time
+        raise ValueError("failed backup without a time")
+    return fa.BACKUP_FAILED_NOTICE.format(
+        date=jalali_datetime(content.until), reason=backup_text.reason(content.reason), last=last
+    )
+
+
 def slice4_notice(content: Content) -> Rendered | None:
     """Notices added in slice 4; None for a template this function does not know."""
     code = escape(content.code)
@@ -966,4 +979,6 @@ def slice4_notice(content: Content) -> Rendered | None:
         return text, _markup([_s(fa.BTN_STAFF_LAWYERS, StaffAct.LAWYERS)])
     if template == "bot_was_down":
         return _bot_down(content), _markup(_home_row())
+    if template in ("backup_failed", "backup_stale"):
+        return _backup_notice(content), _markup(_home_row())
     return None

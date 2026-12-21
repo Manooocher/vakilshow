@@ -128,6 +128,7 @@ class StaffAct(StrEnum):
     ACCESS_LOG = "pa"
     CASE_ACCESS = "pc"  # id: request
     OFFLINE_COPY = "po"
+    BACKUP = "bk"
 
 
 class Staff(CallbackData, prefix="s"):

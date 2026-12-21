@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from app.config import CoreSettings
 from app.crypto import Cipher
+from app.services.backups import Backups
 from app.services.cases import Cases
 from app.services.customer_cases import CustomerCases
 from app.services.documents import DocumentStore
@@ -24,6 +25,7 @@ class AppServices:
     customer_cases: CustomerCases
     support: Support
     privacy: Privacy
+    backups: Backups
 
 
 def retention_policy(settings: CoreSettings) -> RetentionPolicy:
@@ -40,6 +42,7 @@ def build_services(
     policy: RetentionPolicy | None = None,
     *,
     offline_password: str | None = None,
+    backups: Backups | None = None,
 ) -> AppServices:
     documents = DocumentStore(cipher, upload_storage)
     inputs = Inputs(cipher)
@@ -60,4 +63,13 @@ def build_services(
             policy or RetentionPolicy(),
             offline_password=offline_password,
         ),
+        backups=backups or Backups(configured=False, keep_days=None, alert_hours=26),
+    )
+
+
+def backup_view(settings: CoreSettings) -> Backups:
+    return Backups(
+        configured=settings.backup_public_key is not None,
+        keep_days=settings.backup_retention_days,
+        alert_hours=settings.backup_alert_hours,
     )

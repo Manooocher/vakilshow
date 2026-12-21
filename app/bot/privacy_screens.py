@@ -7,10 +7,12 @@ from html import escape
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.bot import backup_text
 from app.bot.callbacks import DeleteAct, DeleteData, Nav, Screen, StaffAct
 from app.bot.case_screens import ROLE_LABELS, staff_button
 from app.persian import fa_digits, jalali_datetime
 from app.repositories.privacy import AccessRow
+from app.services.backups import BackupPanel
 from app.services.privacy import Blocked, Confirm, PanelView, RetentionPolicy
 from app.texts import fa
 
@@ -168,3 +170,37 @@ def case_access(code: str, request_id: int, rows: Sequence[AccessRow]) -> Render
 def offline_caption(now: datetime, count: int, *, daily: bool) -> str:
     text = fa.OFFLINE_COPY_CAPTION.format(date=jalali_datetime(now), n=fa_digits(count))
     return text + fa.OFFLINE_COPY_AUTO_NOTE if daily else text
+
+
+def backup_panel(view: BackupPanel) -> Rendered:
+    """ک۵۱: the OWNER's view of backups."""
+    good = view.last_ok
+    if not view.configured:
+        last = fa.BACKUP_UNCONFIGURED
+    elif good is None:
+        last = fa.BACKUP_NEVER
+    else:
+        last = backup_text.last_good(
+            good.finished_at, good.size_bytes or 0, good.records or 0, good.files or 0
+        )
+    failed = view.failed
+    restore = view.restore
+    if restore is None or restore.restore_checked_at is None:
+        restored = fa.RESTORE_NEVER
+    else:
+        restored = (fa.RESTORE_OK if restore.restore_ok else fa.RESTORE_FAILED).format(
+            date=jalali_datetime(restore.restore_checked_at),
+            backup=jalali_datetime(restore.finished_at or restore.started_at),
+        )
+    text = fa.BACKUP_PANEL.format(
+        last=last,
+        failed=fa.BACKUP_FAILED_NONE
+        if failed is None
+        else fa.BACKUP_FAILED_AT.format(
+            date=jalali_datetime(failed.finished_at or failed.started_at),
+            reason=backup_text.reason(failed.reason),
+        ),
+        restore=restored,
+        keep=days(view.keep_days),
+    )
+    return text, _markup(_home_row())

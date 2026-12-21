@@ -52,6 +52,7 @@ OWNER_ONLY = {
     StaffAct.ACTIVATE,
     StaffAct.DEACTIVATE_SERVICE,
     StaffAct.PRIVACY,
+    StaffAct.BACKUP,
     StaffAct.ACCESS_LOG,
     StaffAct.CASE_ACCESS,
     StaffAct.OFFLINE_COPY,
@@ -693,6 +694,14 @@ async def _privacy(ctx: Ctx) -> None:
     await _show(ctx, ps.panel(view))
 
 
+async def _backup(ctx: Ctx) -> None:
+    view = await ctx.services.backups.panel(ctx.session, ctx.member)
+    if view is None:
+        await ctx.callback.answer(fa.STAFF_ROLE_TOAST)
+        return
+    await _show(ctx, ps.backup_panel(view))
+
+
 async def _access_log(ctx: Ctx) -> None:
     rows = await ctx.services.privacy.access_log(ctx.session, ctx.member)
     if rows is None:
@@ -789,6 +798,7 @@ ACTIONS = {
     StaffAct.TICKET_CLOSE: _ticket_close,
     StaffAct.TICKET_CLOSE_YES: _ticket_close_yes,
     StaffAct.PRIVACY: _privacy,
+    StaffAct.BACKUP: _backup,
     StaffAct.ACCESS_LOG: _access_log,
     StaffAct.CASE_ACCESS: _case_access,
     StaffAct.OFFLINE_COPY: _offline_copy,

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.crypto import Cipher
 from app.models import Notification, User
 from app.persian import tehran_today
+from app.repositories import backups as backups_repo
 from app.repositories import cases as repo
 from app.repositories import staff as staff_repo
 from app.repositories import support as support_repo
@@ -41,7 +42,9 @@ STAFF_TEMPLATES = (
 # Staff notices about a ticket: sent to whoever may see it (app.services.support).
 TICKET_STAFF_TEMPLATES = ("ticket_new", "ticket_customer_replied", "ticket_referred")
 TICKET_CUSTOMER_TEMPLATES = ("support_reply", "support_closed")
-OWNER_TEMPLATES = ("licence_expiring", "bot_was_down")
+OWNER_TEMPLATES = ("licence_expiring", "bot_was_down", "backup_failed", "backup_stale")
+# Notices only the current OWNER may receive.
+FOR_THE_OWNER = (*OWNER_TEMPLATES, "staff_joined")
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,10 @@ class Content:
     days: int = 0
     since: datetime | None = None
     until: datetime | None = None
+    # Backups: the last good one (since, size, records, files) and the alert's hours.
+    size: int = 0
+    records: int = 0
+    hours: int = 0
 
 
 async def obsolete(session: AsyncSession, notification: Notification) -> bool:
@@ -93,6 +100,14 @@ async def obsolete(session: AsyncSession, notification: Notification) -> bool:
     if notification.template_key == "quote_offer":
         offer = await repo.quote(session, int(params.get("quote_id", 0)))
         return offer is not None and offer.status != "sent"
+    if notification.template_key in FOR_THE_OWNER:
+        owner = await staff_repo.active_owner(session)
+        if owner is None or owner.user_id != notification.recipient_user_id:
+            return True  # no OWNER to tell (the worker retargets to the current one first)
+    if notification.template_key == "backup_stale":
+        # A backup succeeded after the warning was queued.
+        last = await backups_repo.latest_ok(session)
+        return (0 if last is None else last.id) != int(params.get("run_id", 0))
     if notification.template_key == "info_requested":
         info = await repo.question(session, int(params.get("info_id", 0)))
         return info is not None and info.status != "open"
@@ -184,6 +199,8 @@ async def _ticket_content(
 async def _owner_content(
     session: AsyncSession, template: str, params: dict[str, int], created_at: datetime
 ) -> Content | None:
+    if template in ("backup_failed", "backup_stale"):
+        return await _backup_content(session, template, params)
     if template == "bot_was_down":
         return Content(
             template,
@@ -202,3 +219,24 @@ async def _owner_content(
         day=licence.valid_until,
         days=(licence.valid_until - tehran_today(created_at)).days,
     )
+
+
+async def _backup_content(
+    session: AsyncSession, template: str, params: dict[str, int]
+) -> Content | None:
+    last = await backups_repo.latest_ok(session)
+    good = Content(
+        template,
+        since=None if last is None else last.finished_at,
+        size=0 if last is None else last.size_bytes or 0,
+        records=0 if last is None else last.records or 0,
+        files=0 if last is None else last.files or 0,
+    )
+    if template == "backup_stale":
+        if (0 if last is None else last.id) != int(params.get("run_id", 0)):
+            return None  # a backup succeeded since: nothing to warn about
+        return replace(good, hours=int(params.get("hours", 0)))
+    failed = await backups_repo.run(session, int(params.get("run_id", 0)))
+    if failed is None or failed.status != "failed":
+        return None
+    return replace(good, until=failed.finished_at, reason=failed.reason or "other")

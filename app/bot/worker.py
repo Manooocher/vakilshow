@@ -33,6 +33,7 @@ from app.repositories import outbox as repo
 from app.repositories import staff as staff_repo
 from app.repositories import users as users_repo
 from app.services import cases, heartbeat, notices, notifications, reminders, support
+from app.services.backups import Backups
 from app.services.privacy import Privacy
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,15 @@ async def _retarget_staff_notice(session: AsyncSession, notification: Notificati
     row was written, the OWNER gets it instead (verifier F3)."""
     if notification.template_key in notices.TICKET_STAFF_TEMPLATES:
         await _retarget_ticket_notice(session, notification)
+        return
+    if notification.template_key in notices.FOR_THE_OWNER:
+        # Whoever is the OWNER now: after OWNER_TELEGRAM_ID changes, the former OWNER must
+        # not get licence dates, outages or backup failures (security review, slice 6, F3).
+        owner = await staff_repo.active_owner(session)
+        if owner is not None and owner.user_id != notification.recipient_user_id:
+            notification.recipient_user_id = owner.user_id
+            await session.flush()
+            log_event(logger, "notification.retargeted", notification_id=notification.id)
         return
     if notification.template_key not in notices.STAFF_TEMPLATES:
         return
@@ -308,11 +318,14 @@ async def run_once(
     *,
     reminders_due: bool = False,
     privacy: Privacy | None = None,
+    backups: Backups | None = None,
 ) -> None:
     async with sessionmaker() as session:
         await cases.expire_due(session, now)
         if reminders_due:
             await reminders.licence_reminders(session, now)
+            if backups is not None:
+                await backups.alerts(session, now)
     await deliver_due(bot, sessionmaker, cipher, now)
     await delete_due_messages(bot, sessionmaker, now)
     if reminders_due and privacy is not None:
@@ -325,13 +338,16 @@ async def run(
     cipher: Cipher,
     stop: asyncio.Event,
     privacy: Privacy | None = None,
+    backups: Backups | None = None,
 ) -> None:
     last_reminders: datetime | None = None
     while not stop.is_set():
         now = heartbeat.now_utc()
         due = last_reminders is None or now - last_reminders >= REMINDER_INTERVAL
         try:
-            await run_once(bot, sessionmaker, cipher, now, reminders_due=due, privacy=privacy)
+            await run_once(
+                bot, sessionmaker, cipher, now, reminders_due=due, privacy=privacy, backups=backups
+            )
             if due:
                 last_reminders = now
         except Exception as exc:  # the loop must survive; logged by event name only
