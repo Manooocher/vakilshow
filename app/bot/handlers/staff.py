@@ -716,7 +716,10 @@ async def _offline_copy(ctx: Ctx) -> None:
     if password is None:
         await ctx.callback.answer(fa.OFFLINE_COPY_UNSET_TOAST)
         return
-    rows = await privacy.open_cases(ctx.session)
+    rows = await privacy.open_cases(ctx.session, ctx.member)
+    if rows is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
     page = await asyncio.to_thread(offline_copy.render, rows, password, ctx.now)
     sent = True
     try:
@@ -736,7 +739,7 @@ async def _offline_copy(ctx: Ctx) -> None:
         trigger="owner",
         staff_id=ctx.member.id,
         open_count=len(rows),
-        digest=offline_copy.digest(rows, password),
+        digest=await asyncio.to_thread(offline_copy.digest, rows, password),
         sent=sent,
     )
     await ctx.callback.answer(fa.OFFLINE_COPY_SENT_TOAST if sent else fa.OFFLINE_COPY_FAILED_TOAST)

@@ -249,8 +249,10 @@ async def daily_offline_copy(
     if password is None:
         return False
     async with sessionmaker() as session:
-        rows = await privacy.open_cases(session)
-        digest = offline_copy.digest(rows, password)
+        rows = await privacy.open_cases(session, "bot")
+        if rows is None:  # only a staff reader can be refused
+            return False
+        digest = await asyncio.to_thread(offline_copy.digest, rows, password)
         if not await privacy.daily_copy_due(session, digest, now):
             return False
         chats = await privacy.owner_chats(session)

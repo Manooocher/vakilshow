@@ -6,6 +6,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -339,7 +340,7 @@ class Privacy:
         if ticket is None:
             due = False
         elif draft:
-            due = ticket.status == "draft" and ticket.updated_at < before
+            due = await repo.draft_ticket_stale(session, ticket_id, before)
         else:
             due = (
                 ticket.status == "closed"
@@ -430,8 +431,24 @@ class Privacy:
 
     # Offline copy
 
-    async def open_cases(self, session: AsyncSession) -> list[OfflineRow]:
-        """Every open request with the minimum needed to reach the person in an outage."""
+    async def open_cases(
+        self, session: AsyncSession, reader: StaffMember | Literal["bot", "server"]
+    ) -> list[OfflineRow] | None:
+        """Every open request with the minimum needed to reach the person in an outage. Only
+        an active OWNER reads it, or the worker ("bot") and the server command ("server") that
+        make the copy for the OWNERs. None, logged as a refused view, for anyone else."""
+        if isinstance(reader, StaffMember) and not (reader.role == "OWNER" and reader.is_active):
+            await repo.add_access(
+                session,
+                actor="staff",
+                staff_id=reader.id,
+                target_type="offline_copy",
+                target_id=None,
+                result="denied",
+            )
+            await session.commit()
+            log_event(logger, "offline_copy.denied", staff_id=reader.id)
+            return None
         cases = await repo.open_cases(session)
         phones = await repo.phones(session, [c.id for c in cases])
         rows = [

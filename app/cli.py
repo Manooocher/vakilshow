@@ -224,7 +224,9 @@ async def export_open_cases(settings: Settings, args: argparse.Namespace) -> int
     engine = create_engine(settings)
     try:
         async with create_sessionmaker(engine)() as session:
-            rows = await privacy.open_cases(session)
+            rows = await privacy.open_cases(session, "server")
+            if rows is None:  # only a staff reader can be refused
+                return 1
             page = await asyncio.to_thread(offline_copy.render, rows, password, now)
             if args.path == "-":
                 sys.stdout.buffer.write(page)
@@ -236,7 +238,7 @@ async def export_open_cases(settings: Settings, args: argparse.Namespace) -> int
                 trigger="server",
                 staff_id=None,
                 open_count=len(rows),
-                digest=offline_copy.digest(rows, password),
+                digest=await asyncio.to_thread(offline_copy.digest, rows, password),
                 sent=True,
             )
     finally:
@@ -302,7 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("retention", "export-open-cases"):
         # These read encrypted data, so they need the key (and the offline password).
         full = load(Settings)
-        configure_logging(full.log_level, secrets=full.secrets())
+        # The export may write the page to stdout: log lines go to stderr so it stays intact.
+        configure_logging(full.log_level, secrets=full.secrets(), stream=sys.stderr)
         if args.command == "retention":
             return asyncio.run(retention(full, args))
         return asyncio.run(export_open_cases(full, args))

@@ -4,7 +4,19 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import String, and_, cast, delete, func, literal, select, update
+from sqlalchemy import (
+    ColumnElement,
+    String,
+    and_,
+    cast,
+    delete,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,8 +49,14 @@ from app.models import (
 )
 from app.repositories.cases import OBSOLETE
 
-# A request whose work has not started: the person's deletion cancels it.
-PENDING = ("pending_review", "needs_information", "awaiting_customer_acceptance")
+# A request whose work has not started: the person's deletion cancels it. quote_expired is
+# live: it waits in the lawyer's "new" queue for another offer (services/cases.py QUEUES).
+PENDING = (
+    "pending_review",
+    "needs_information",
+    "awaiting_customer_acceptance",
+    "quote_expired",
+)
 # The office is working on it: deletion waits until it is closed or stopped.
 WORK_STARTED = ("awaiting_agreement", "awaiting_payment", "in_progress", "delivered")
 # Nothing more happens to it: its content is erased after RETENTION_FINISHED_DAYS.
@@ -47,9 +65,12 @@ FINISHED = (
     "rejected",
     "cancelled",
     "quote_rejected",
-    "quote_expired",
     "cancelled_by_office",
 )
+# Unfinished inputs about a request (target_id is the request id) or a ticket; the kinds are
+# those of app/services/inputs.py. Erasing the content drops them too.
+REQUEST_INPUTS = ("question", "quote", "agreement", "payment", "delivery", "phone")
+TICKET_INPUTS = ("ticket_reply", "ticket_answer")
 
 
 # Access log
@@ -223,6 +244,15 @@ async def erase_request_content(session: AsyncSession, request_id: int) -> list[
     await session.execute(
         update(Quote).where(Quote.request_id == request_id).values(scope_enc=None)
     )
+    questions = select(InformationRequest.id).where(InformationRequest.request_id == request_id)
+    await session.execute(
+        delete(PendingInput).where(
+            or_(
+                and_(PendingInput.kind.in_(REQUEST_INPUTS), PendingInput.target_id == request_id),
+                and_(PendingInput.kind == "answer", PendingInput.target_id.in_(questions)),
+            )
+        )
+    )
     await session.execute(
         update(Payment).where(Payment.request_id == request_id).values(reference_enc=None)
     )
@@ -235,6 +265,11 @@ async def erase_request_content(session: AsyncSession, request_id: int) -> list[
 
 
 async def erase_ticket_content(session: AsyncSession, ticket_id: int) -> list[str]:
+    await session.execute(
+        delete(PendingInput).where(
+            PendingInput.kind.in_(TICKET_INPUTS), PendingInput.target_id == ticket_id
+        )
+    )
     await session.execute(
         update(SupportMessage).where(SupportMessage.ticket_id == ticket_id).values(body_enc=None)
     )
@@ -344,11 +379,38 @@ async def stale_drafts(session: AsyncSession, before: datetime) -> Sequence[int]
     return (await session.scalars(stmt)).all()
 
 
+def _draft_ticket_in_use(before: datetime) -> ColumnElement[bool]:
+    """The person typed or attached something to the draft since `before`: the text lives in
+    their pending input and the files in attachments, neither of which touches the ticket."""
+    typing = exists().where(
+        PendingInput.user_id == SupportTicket.user_id,
+        PendingInput.kind == "ticket",
+        PendingInput.updated_at >= before,
+    )
+    attaching = exists().where(
+        Attachment.ticket_id == SupportTicket.id, Attachment.created_at >= before
+    )
+    return or_(typing, attaching)
+
+
 async def stale_draft_tickets(session: AsyncSession, before: datetime) -> Sequence[int]:
     stmt = select(SupportTicket.id).where(
-        SupportTicket.status == "draft", SupportTicket.updated_at < before
+        SupportTicket.status == "draft",
+        SupportTicket.updated_at < before,
+        ~_draft_ticket_in_use(before),
     )
     return (await session.scalars(stmt)).all()
+
+
+async def draft_ticket_stale(session: AsyncSession, ticket_id: int, before: datetime) -> bool:
+    """Re-check under the ticket's lock that the draft is still untouched."""
+    stmt = select(SupportTicket.id).where(
+        SupportTicket.id == ticket_id,
+        SupportTicket.status == "draft",
+        SupportTicket.updated_at < before,
+        ~_draft_ticket_in_use(before),
+    )
+    return (await session.scalars(stmt)).first() is not None
 
 
 async def stale_inputs(session: AsyncSession, before: datetime) -> Sequence[int]:

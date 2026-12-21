@@ -16,7 +16,7 @@ import re
 import sys
 import traceback
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TextIO
 
 TOKEN_PATTERN = re.compile(r"\d{5,15}:[A-Za-z0-9_-]{20,}")
 # Strings in events must look like codes or type names: no spaces, no paths and no runs of
@@ -91,9 +91,12 @@ def log_event(
     logger.log(level, event, exc_info=exc_info, extra={EVENT_KEY: fields})
 
 
-def configure_logging(level: str = "INFO", secrets: list[str] | None = None) -> None:
+def configure_logging(
+    level: str = "INFO", secrets: list[str] | None = None, *, stream: TextIO | None = None
+) -> None:
+    """JSON lines to stdout, or to `stream` (the CLI's export writes the page to stdout)."""
     _secrets[:] = [s for s in (secrets or []) if s]
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()
     root.handlers[:] = [handler]

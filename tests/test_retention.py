@@ -8,6 +8,7 @@ import os
 from datetime import datetime
 
 from aiogram.methods import EditMessageText
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.bot.callbacks import (
@@ -15,6 +16,8 @@ from app.bot.callbacks import (
     CancelRequest,
     GetResult,
     Nav,
+    OfferAct,
+    OfferButton,
     Screen,
     StaffAct,
     TicketAct,
@@ -24,9 +27,14 @@ from app.bot.callbacks import (
 from app.crypto import Cipher
 from app.models import (
     Attachment,
+    ContactDetail,
+    Delivery,
     ErasureRecord,
     FormDraft,
+    Payment,
     PendingInput,
+    Quote,
+    RequestStatusEvent,
     RetentionRun,
     SupportMessage,
     SupportTicket,
@@ -42,6 +50,7 @@ from tests.case_helpers import (
     later,
     refreshed,
     rows,
+    run_worker,
     s,
     submitted,
     tap,
@@ -49,10 +58,20 @@ from tests.case_helpers import (
 from tests.conftest import LAWYER_TG, PDF_BYTES, MakeService
 from tests.form_helpers import fill_to_documents
 from tests.harness import FakeTelegram
-from tests.test_fulfilment import accepted, deliver, record_agreement
-from tests.test_support import open_ticket
+from tests.test_fulfilment import accepted, deliver, record_agreement, record_payment
+from tests.test_quotes import quote
+from tests.test_support import MESSAGE, open_ticket
 
 POLICY = RetentionPolicy(draft_days=10, finished_days=30, ticket_days=20)
+PHONE = "+989121234567"
+
+
+async def start_ticket_draft(tg: FakeTelegram) -> None:
+    """Category chosen and text typed; not yet sent."""
+    await tg.press(CUSTOMER, Nav(screen=Screen.SUPPORT).pack())
+    await tap(tg, CUSTOMER, fa.BTN_NEW_TICKET)
+    await tap(tg, CUSTOMER, fa.CATEGORY_BOT)
+    await tg.send_text(CUSTOMER, MESSAGE)
 
 
 def totals(counts: SweepCounts) -> tuple[int, int, int, int, int]:
@@ -178,8 +197,19 @@ async def test_an_erased_result_is_not_sent_and_staff_see_the_skeleton(
 ) -> None:
     await make_service()
     services.privacy.policy = POLICY
-    request = await accepted(tg, session, sessionmaker, cipher)
-    await record_agreement(tg, request.id, payment_first=False)
+    # Accepted with the person's own phone; paid before work; delivered; closed.
+    request = await submitted(tg, session, CUSTOMER)
+    await quote(tg, request.id)
+    await run_worker(tg, sessionmaker, cipher)
+    [offer] = await rows(session, Quote)
+    await tg.press(CUSTOMER, OfferButton(quote_id=offer.id, act=OfferAct.ACCEPT_YES).pack())
+    await tg.send_contact(CUSTOMER, PHONE, contact_user_id=CUSTOMER)
+    assert await rows(session, ContactDetail)
+    # While open, the offline copy reads the phone from the database.
+    [row] = await services.privacy.open_cases(session, "server") or []
+    assert (row.code, row.phone) == (request.tracking_code, PHONE)
+    await record_agreement(tg, request.id, payment_first=True)
+    await record_payment(tg, request.id)
     await deliver(tg, request.id)
     await tg.press(LAWYER_TG, s(StaffAct.CLOSE, request.id))
     await tg.press(LAWYER_TG, s(StaffAct.CLOSE_YES, request.id))
@@ -191,6 +221,16 @@ async def test_an_erased_result_is_not_sent_and_staff_see_the_skeleton(
     counts = await sweep(services, sessionmaker, later(days=31))
     assert counts.requests == 1
     assert all(upload_storage.read(k) is None for k in keys)
+    assert await services.privacy.open_cases(session, "server") == []
+    # Everything written about it is gone; the skeleton stays.
+    assert not await rows(session, ContactDetail)
+    assert [q.scope_enc for q in await rows(session, Quote)] == [None]
+    assert [p.reference_enc for p in await rows(session, Payment)] == [None]
+    assert [d.note_enc for d in await rows(session, Delivery)] == [None]
+    status_events = await rows(session, RequestStatusEvent)
+    assert status_events
+    assert all(e.reason_enc is None for e in status_events)
+    assert (await refreshed(session, request)).tracking_code == request.tracking_code
 
     await tg.press(CUSTOMER, ViewRequest(request_id=request.id).pack())
     detail = tg.last_screen()
@@ -296,3 +336,57 @@ async def test_uploads_are_private_random_and_encrypted(
     assert b"%PDF" not in stored
     names = [p.name for p in upload_storage._base.rglob("*")]
     assert not [n for n in names if n.endswith(".pdf")], "no original names on disk"
+
+
+async def test_an_expired_offer_stays_open(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    services: AppServices,
+    cipher: Cipher,
+) -> None:
+    """quote_expired waits in the lawyer's queue for another offer (verifier slice 5, F1):
+    retention keeps it and the offline copy lists it."""
+    await make_service()
+    services.privacy.policy = POLICY
+    request = await submitted(tg, session, CUSTOMER)
+    await quote(tg, request.id)
+    await run_worker(tg, sessionmaker, cipher)
+    await run_worker(tg, sessionmaker, cipher, later(days=7, hours=1))
+    assert (await refreshed(session, request)).status == "quote_expired"
+
+    open_now = await services.privacy.open_cases(session, "server") or []
+    assert [r.code for r in open_now] == [request.tracking_code]
+    counts = await sweep(services, sessionmaker, later(days=60))
+    assert counts.requests == 0
+    kept = await refreshed(session, request)
+    assert (kept.status, kept.erased_at) == ("quote_expired", None)
+    assert kept.answers_enc is not None
+
+
+async def test_a_draft_ticket_being_written_is_kept(
+    tg: FakeTelegram,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    services: AppServices,
+) -> None:
+    """The draft ticket's own time changes only when the category is chosen; the text lives
+    in the pending input (verifier slice 5, F9)."""
+    services.privacy.policy = POLICY
+    await tg.send_text(CUSTOMER, "/start")
+    await start_ticket_draft(tg)
+    [draft] = await rows(session, SupportTicket)
+    assert draft.status == "draft"
+    # Chosen long ago, still being typed.
+    await session.execute(
+        update(SupportTicket).where(SupportTicket.id == draft.id).values(updated_at=later(days=-30))
+    )
+    await session.commit()
+    counts = await sweep(services, sessionmaker, later())
+    assert counts.drafts == 0
+    assert await session.get(SupportTicket, draft.id, populate_existing=True) is not None
+    # Left alone past the period: removed with its unfinished text.
+    counts = await sweep(services, sessionmaker, later(days=11))
+    assert counts.drafts == 1
+    assert await session.get(SupportTicket, draft.id, populate_existing=True) is None

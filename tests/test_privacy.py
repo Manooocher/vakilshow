@@ -7,14 +7,16 @@ while the office is working on a request, and a stale or forged button changes n
 from aiogram.methods import EditMessageText, SendMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.bot.callbacks import DeleteAct, DeleteData, Nav, OfferAct, OfferButton, Screen
+from app.bot.callbacks import DeleteAct, DeleteData, Nav, OfferAct, OfferButton, Screen, StaffAct
 from app.crypto import Cipher
 from app.models import (
     Attachment,
     ConsentRecord,
     ErasureRecord,
     FormDraft,
+    InformationRequest,
     Notification,
+    PendingInput,
     Quote,
     ReferralEvent,
     SupportMessage,
@@ -27,12 +29,15 @@ from app.texts import fa
 from tests.case_helpers import (
     CUSTOMER,
     OTHER_CUSTOMER,
+    case_button,
     labels,
     last_inline,
+    later,
     notices,
     refreshed,
     rows,
     run_worker,
+    s,
     sent_to,
     submitted,
     tap,
@@ -40,6 +45,8 @@ from tests.case_helpers import (
 from tests.conftest import LAWYER_TG, MakeService
 from tests.form_helpers import buttons, open_form
 from tests.harness import FakeTelegram
+from tests.test_information_request import ANSWER
+from tests.test_information_request import ask as ask_question
 from tests.test_quotes import quote
 from tests.test_support import open_ticket
 
@@ -241,3 +248,48 @@ async def test_every_deletion_screen_leads_back_to_the_menu(
     assert fa.BTN_DELETE_MY_DATA in labels(last_inline(tg).reply_markup)
     await tg.send_text(CUSTOMER, "/menu")
     assert last_inline(tg).text == fa.MAIN_MENU
+
+
+async def test_an_expired_offer_is_cancelled_with_what_staff_were_writing(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """quote_expired is still open (verifier slice 5, F1): deletion cancels it and the lawyer
+    is told. The question, its answer and the lawyer's unfinished new offer go too (F6)."""
+    await make_service()
+    request = await submitted(tg, session)
+    await ask_question(tg, request.id)
+    await run_worker(tg, sessionmaker, cipher)
+    await tap(tg, CUSTOMER, fa.BTN_ANSWER)
+    await tg.send_text(CUSTOMER, ANSWER)
+    await tap(tg, CUSTOMER, fa.BTN_SEND_ANSWER)
+    await quote(tg, request.id)
+    await run_worker(tg, sessionmaker, cipher)
+    await run_worker(tg, sessionmaker, cipher, later(days=7, hours=1))
+    assert (await refreshed(session, request)).status == "quote_expired"
+    # The lawyer starts a new offer and leaves it half written.
+    await tg.press(LAWYER_TG, case_button(request.id))
+    await tg.press(LAWYER_TG, s(StaffAct.QUOTE, request.id))
+    await tg.send_text(LAWYER_TG, "۱۲٬۰۰۰٬۰۰۰")
+    assert [i.target_id for i in await rows(session, PendingInput) if i.kind == "quote"] == [
+        request.id
+    ]
+
+    screen = await ask(tg)
+    assert screen.text == fa.DELETE_CONFIRM.format(pending=fa.DELETE_CONFIRM_PENDING.format(n="۱"))
+    await tg.press(CUSTOMER, buttons(screen.reply_markup)[fa.BTN_CONFIRM_DELETE])
+
+    request = await refreshed(session, request)
+    assert (request.status, request.answers_enc) == ("cancelled", None)
+    [info] = await rows(session, InformationRequest)
+    assert (info.question_enc, info.answer_enc) == (None, None)
+    assert all(q.scope_enc is None for q in await rows(session, Quote))
+    assert not await rows(session, PendingInput)
+    assert len(await notices(session, "request_cancelled_staff")) == 1
+    # The lawyer's old button cannot send an offer to the deleted person.
+    tg.clear()
+    await tg.press(LAWYER_TG, s(StaffAct.QUOTE, request.id))
+    assert not [i for i in await rows(session, PendingInput) if i.kind == "quote"]
