@@ -895,3 +895,47 @@ class OfflineCopy(Base):
     content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     created_at: Mapped[datetime] = _now()
+
+
+BACKUP_REASONS = ("key", "dump", "files", "space", "other")
+
+
+class BackupRun(Base):
+    """One backup attempt (AC-20): its file, size and checksum, what it holds, and the
+    result of the restore test run on it. At most one runs at a time."""
+
+    __tablename__ = "backup_runs"
+    __table_args__ = (
+        CheckConstraint("status IN ('running', 'ok', 'failed')", name="status"),
+        CheckConstraint(
+            "reason IS NULL OR reason IN ('key', 'dump', 'files', 'space', 'other')",
+            name="reason",
+        ),
+        CheckConstraint("(status = 'failed') = (reason IS NOT NULL)", name="failed_reason"),
+        CheckConstraint(
+            "status <> 'ok' OR (file_name IS NOT NULL AND sha256 IS NOT NULL"
+            " AND size_bytes IS NOT NULL AND finished_at IS NOT NULL)",
+            name="ok_complete",
+        ),
+        Index(
+            "uq_backup_runs_one_running",
+            "status",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    started_at: Mapped[datetime] = _now()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="running")
+    reason: Mapped[str | None] = mapped_column(String(16))
+    file_name: Mapped[str | None] = mapped_column(String(64), unique=True)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    records: Mapped[int | None] = mapped_column(BigInteger)
+    files: Mapped[int | None] = mapped_column(Integer)
+    # The file was removed from the server after BACKUP_RETENTION_DAYS.
+    file_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    restore_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    restore_ok: Mapped[bool | None] = mapped_column(Boolean)

@@ -12,16 +12,20 @@ python -m app.cli set-service --code C --provider-id P --title T --description D
 python -m app.cli retention [--dry-run]   run the retention clean-up now (or only count)
 python -m app.cli export-open-cases PATH  write the encrypted offline copy of open cases
                                           (PATH - writes to standard output)
+Backups: backup-keygen, backup, backup-list, backup-read NAME, restore, backup-restored
+(see app/backup/commands.py and docs/runbooks/backup-restore.md)
 """
 
 import argparse
 import asyncio
 import os
 import sys
+import tempfile
 from pathlib import Path
 
+from app.backup import commands as backup_commands
 from app.bot import offline_copy
-from app.config import CoreSettings, Settings, load
+from app.config import CoreSettings, RestoreSettings, Settings, StorageSettings, load
 from app.crypto import generate_key
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
@@ -210,8 +214,20 @@ async def retention(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def _write_private(target: Path, data: bytes) -> None:
-    with open(target, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
-        handle.write(data)
+    """Only the server's user can read the result, whatever was at `target` before: a new
+    file (mode 0600) is written beside it and renamed over it, so an existing readable file
+    is replaced, not reused, and a symlink is replaced, not followed (security review,
+    slice 6, F5)."""
+    descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".offline-")
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 async def export_open_cases(settings: Settings, args: argparse.Namespace) -> int:
@@ -295,11 +311,40 @@ def main(argv: list[str] | None = None) -> int:
     sweep.add_argument("--dry-run", action="store_true")
     export = sub.add_parser("export-open-cases")
     export.add_argument("path")
+    sub.add_parser("backup-keygen")
+    sub.add_parser("backup")
+    sub.add_parser("backup-list")
+    read = sub.add_parser("backup-read")
+    read.add_argument("name")
+    marked = sub.add_parser("backup-restored")
+    marked.add_argument("name")
+    marked.add_argument("result", choices=("ok", "failed"))
+    restore = sub.add_parser("restore")
+    restore.add_argument("--from", dest="source", default="-")
     args = parser.parse_args(argv)
     if args.command == "generate-key":
         # Needs no settings: it is how the first key is made.
         print(generate_key())
         return 0
+    if args.command == "backup-keygen":
+        return backup_commands.keygen()
+
+    if args.command == "restore":
+        restoring = load(RestoreSettings)
+        configure_logging(restoring.log_level, secrets=restoring.secrets(), stream=sys.stderr)
+        return backup_commands.run_restore(restoring, args.source)
+
+    if args.command in ("backup", "backup-list", "backup-read", "backup-restored"):
+        # backup-read writes the file to stdout: log lines go to stderr.
+        storage = load(StorageSettings)
+        configure_logging(storage.log_level, secrets=storage.secrets(), stream=sys.stderr)
+        if args.command == "backup":
+            return asyncio.run(backup_commands.backup(storage))
+        if args.command == "backup-list":
+            return asyncio.run(backup_commands.backup_list(storage))
+        if args.command == "backup-read":
+            return backup_commands.read(storage, args.name)
+        return asyncio.run(backup_commands.restored(storage, args.name, args.result))
 
     if args.command in ("retention", "export-open-cases"):
         # These read encrypted data, so they need the key (and the offline password).

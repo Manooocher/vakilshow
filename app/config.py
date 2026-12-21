@@ -8,6 +8,7 @@ from pydantic import Field, SecretStr, ValidationError, field_validator, model_v
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.backup.crypto import load_public_key
 from app.crypto import Cipher, decode_key
 
 _TOKEN_FORMAT = re.compile(r"\d{1,20}:[A-Za-z0-9_-]{20,}")
@@ -39,6 +40,23 @@ class CoreSettings(BaseSettings):
     # The OWNER opens the offline copy of open cases with this password (docs/runbooks/
     # continuity.md). Unset: no offline copy, and production does not start.
     offline_copy_password: SecretStr | None = None
+    # Backups (docs/runbooks/backup-restore.md). The public key encrypts them; the private key
+    # that opens them is kept off the server. Unset: no backup, and production does not start.
+    backup_public_key: str | None = None
+    backup_dir: Path = Path("/data/backups")
+    # Days a backup stays on the server (OD_D13, the OWNER's decision). Unset: none is deleted,
+    # and production does not start. The newest good backup is always kept.
+    backup_retention_days: int | None = Field(default=None, ge=1, le=36500)
+    # The OWNER is told when no backup succeeded for this long (a technical default, A-42).
+    backup_alert_hours: int = Field(default=26, ge=1, le=720)
+
+    @field_validator("backup_public_key")
+    @classmethod
+    def _backup_key(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        load_public_key(value.strip())
+        return value.strip()
 
     @field_validator("offline_copy_password")
     @classmethod
@@ -79,24 +97,14 @@ class CoreSettings(BaseSettings):
         )
 
 
-class Settings(CoreSettings):
-    bot_token: SecretStr
-    owner_telegram_id: int
-    # Optional: http://host:port or socks5://host:port when Telegram is reachable only
-    # through a proxy. Treated as a secret because it may contain a password.
-    telegram_proxy_url: SecretStr | None = None
+class StorageSettings(CoreSettings):
+    """The stored data and the key that reads it: the bot, backups and the restore test."""
+
     # Encrypts form answers and uploaded documents. Never stored beside the data.
     data_encryption_key: SecretStr
     data_encryption_key_id: int = Field(default=1, ge=1, le=255)
     # Encrypted uploads. Kept apart from the public free files.
     uploads_dir: Path = Path("/data/uploads")
-
-    @field_validator("bot_token")
-    @classmethod
-    def _token_format(cls, value: SecretStr) -> SecretStr:
-        if not _TOKEN_FORMAT.fullmatch(value.get_secret_value()):
-            raise ValueError("not a bot token from BotFather")
-        return value
 
     @field_validator("data_encryption_key")
     @classmethod
@@ -119,16 +127,41 @@ class Settings(CoreSettings):
         )
 
     def secrets(self) -> list[str]:
-        extra = [
-            self.bot_token,
-            self.telegram_proxy_url,
-            self.data_encryption_key,
-        ]
+        return [*super().secrets(), self.data_encryption_key.get_secret_value()]
+
+
+class Settings(StorageSettings):
+    bot_token: SecretStr
+    owner_telegram_id: int
+    # Optional: http://host:port or socks5://host:port when Telegram is reachable only
+    # through a proxy. Treated as a secret because it may contain a password.
+    telegram_proxy_url: SecretStr | None = None
+    # Messages and button presses one person may send in a minute (A-43; a technical limit).
+    rate_limit_per_minute: int = Field(default=30, ge=5, le=1000)
+
+    @field_validator("bot_token")
+    @classmethod
+    def _token_format(cls, value: SecretStr) -> SecretStr:
+        if not _TOKEN_FORMAT.fullmatch(value.get_secret_value()):
+            raise ValueError("not a bot token from BotFather")
+        return value
+
+    def secrets(self) -> list[str]:
+        extra = [self.bot_token, self.telegram_proxy_url]
         return super().secrets() + [v.get_secret_value() for v in extra if v is not None]
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+
+class RestoreSettings(StorageSettings):
+    """The restore test: an empty database and folders, the backup's private key."""
+
+    backup_private_key: SecretStr
+
+    def secrets(self) -> list[str]:
+        return [*super().secrets(), self.backup_private_key.get_secret_value()]
 
 
 def load[T: CoreSettings](cls: type[T]) -> T:

@@ -36,6 +36,9 @@ async def test_production_problems_list_owner_content_samples_and_dev_password(
         "RETENTION_FINISHED_DAYS",
         "RETENTION_TICKET_DAYS",
         "OFFLINE_COPY_PASSWORD",
+        # Slice 6: no backup without a key; how long backups stay is OD_D13.
+        "BACKUP_PUBLIC_KEY",
+        "BACKUP_RETENTION_DAYS",
     ):
         assert any(name in p for p in problems), name
     assert any("sample" in p for p in problems)

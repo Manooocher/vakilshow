@@ -4,7 +4,7 @@ import hashlib
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import DEV_DB_PASSWORD, CoreSettings, Settings
+from app.config import DEV_DB_PASSWORD, CoreSettings, StorageSettings
 from app.crypto import decode_key
 from app.repositories import catalog, legal_services
 from app.texts import fa
@@ -47,7 +47,11 @@ async def production_problems(settings: CoreSettings, session: AsyncSession) -> 
     problems += [f"{name} is not set (OD_D13)" for name in settings.retention_unset()]
     if settings.offline_copy_password is None:
         problems.append("OFFLINE_COPY_PASSWORD is not set (offline copy of open cases)")
-    if isinstance(settings, Settings):
+    if settings.backup_public_key is None:
+        problems.append("BACKUP_PUBLIC_KEY is not set (no backup can be made)")
+    if settings.backup_retention_days is None:
+        problems.append("BACKUP_RETENTION_DAYS is not set (OD_D13)")
+    if isinstance(settings, StorageSettings):
         key = decode_key(settings.data_encryption_key.get_secret_value())
         if hashlib.sha256(key).hexdigest() in PUBLISHED_TEST_KEYS:
             problems.append("the published test encryption key is in use")

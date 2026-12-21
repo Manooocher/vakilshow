@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.config import Settings, load
+from app.backup.crypto import generate_keypair
+from app.config import RestoreSettings, Settings, load
 
 
 def test_bad_value_is_not_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -49,3 +50,61 @@ def test_proxy_is_used_and_treated_as_secret(monkeypatch: pytest.MonkeyPatch) ->
     bot = build_bot(settings.bot_token.get_secret_value(), proxy=proxy.get_secret_value())
     assert isinstance(bot.session, AiohttpSession)
     assert bot.session.proxy == "http://user:pass-123@10.0.0.1:8080"
+
+
+# Slice 6: backup settings.
+
+
+def test_a_bad_backup_key_is_named_not_echoed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BACKUP_PUBLIC_KEY", "vkb-public-not-a-key-777")
+    with pytest.raises(SystemExit) as exc:
+        load(Settings)
+    assert "BACKUP_PUBLIC_KEY" in str(exc.value)
+    assert "not-a-key-777" not in str(exc.value)
+
+
+def test_the_private_backup_key_is_never_accepted_as_the_public_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret, public = generate_keypair()
+    monkeypatch.setenv("BACKUP_PUBLIC_KEY", secret)
+    with pytest.raises(SystemExit):
+        load(Settings)
+    monkeypatch.setenv("BACKUP_PUBLIC_KEY", public)
+    assert load(Settings).backup_public_key == public
+
+
+def test_restore_needs_the_private_key_and_hides_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BACKUP_PRIVATE_KEY", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        load(RestoreSettings)
+    assert "BACKUP_PRIVATE_KEY (missing)" in str(exc.value)
+    secret, _ = generate_keypair()
+    monkeypatch.setenv("BACKUP_PRIVATE_KEY", secret)
+    restoring = load(RestoreSettings)
+    assert secret not in repr(restoring)
+    assert secret in restoring.secrets()
+
+
+def test_the_restore_needs_no_bot_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The restore environment must not be able to talk to Telegram as the bot."""
+    monkeypatch.delenv("BOT_TOKEN")
+    monkeypatch.setenv("BACKUP_PRIVATE_KEY", generate_keypair()[0])
+    assert not hasattr(load(RestoreSettings), "bot_token")
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("BACKUP_RETENTION_DAYS", "0"),
+        ("BACKUP_ALERT_HOURS", "0"),
+        ("RATE_LIMIT_PER_MINUTE", "1"),
+    ],
+)
+def test_out_of_range_numbers_are_refused(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit) as exc:
+        load(Settings)
+    assert name in str(exc.value)
