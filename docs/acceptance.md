@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | AC-01 | مالکیت BotFather و کنترل امن توکن | P0 | بررسی مالک | NOT_TESTED | — |
 | AC-02 | منوی اصلی و همهٔ دکمه‌ها کار کنند | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ تا ۴) | BLOCKED (توکن واقعی در `.env` نیست) |
+| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ تا ۵) | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-04 | مدیر غیرمجاز، callback جعلی و دسترسی خارج از پرونده مسدود | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-05 | فایل رایگان فقط از مسیر مجاز و با فایل معتبر | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-06 | فایل پولی بدون پرداخت تأییدشده تحویل نشود | P0 | — | OUT_OF_SCOPE | — |
@@ -26,14 +26,14 @@
 | AC-18 | تحویل مخزن کامل و دستور build | P0 | ۶ | NOT_TESTED | — |
 | AC-19 | کنترل مالک بر VPS و DB | P0 | بررسی مالک | NOT_TESTED | — |
 | AC-20 | backup رمزگذاری‌شده بیرون از VPS و آزمون restore | P0 | ۶ | NOT_TESTED | — |
-| AC-21 | حفاظت مدارک با مجوز سمت سرور، storage خصوصی و audit؛ بدون ادعای محرمانگی مطلق | P0 | ۵ | NOT_TESTED | — |
+| AC-21 | حفاظت مدارک با مجوز سمت سرور، storage خصوصی و audit؛ بدون ادعای محرمانگی مطلق | P0 | ۵ | PASS (سازوکار و تست‌ها)؛ تصمیم مدت نگهداری BLOCKED (`OD_D13`) | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-22 | راهنمای مدیریت و مستندات فنی | P1 | ۶ | NOT_TESTED | — |
 | AC-23 | مالکیت دامنه و DNS | P2 | — | OUT_OF_SCOPE | — |
 | AC-24 | سقف پنج خدمت حقوقی | P1 | — | OUT_OF_SCOPE | — |
 | AC-25 | اتمیک‌بودن order و entitlement | P0 | — | OUT_OF_SCOPE | — |
 | AC-26 | intake حقوقی فقط پس از احراز صلاحیت و پروانهٔ ارائه‌دهنده | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-27 | فایل پولی در ربات فعال نشود؛ پیش‌فرض فایل رایگان؛ بدون کارت‌به‌کارت | P0 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-28 | طرح تداوم، دادهٔ حداقلی پروندهٔ باز و رضایت تماس | P0 | ۵ | NOT_TESTED | — |
+| AC-28 | طرح تداوم، دادهٔ حداقلی پروندهٔ باز و رضایت تماس | P0 | ۵ | BLOCKED (`OD_L14`، `OD_D13`)؛ runbook، نسخهٔ آفلاین و رضایت نسخه‌دار تلفن آزموده شد (PASS) | BLOCKED (توکن واقعی در `.env` نیست) |
 
 ## مدرک برش ۱
 
@@ -256,4 +256,46 @@
 | ۱۱ | ربات را با `make down` بیش از ۱۰ دقیقه خاموش کنید و دوباره `make up` | مالک «ربات مدتی خاموش بود…» با دو زمان می‌گیرد | AC-12 |
 | ۱۲ | در هر صفحهٔ تازه `/menu` | منوی اصلی؛ نوشتن متن بعد از آن به ورودی قبلی نمی‌رود | AC-03 |
 | ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ یادداشت نتیجه، شمارهٔ مرجع، متن تیکت یا تلفنی |  — |
+
+## مدرک برش ۵
+
+همان محیط برش ۴. مدت‌های نگهداری در تست‌ها به‌صورت صریح تنظیم می‌شوند (۱۰، ۳۰ و ۲۰ روز، فقط برای آزمون؛ مدت واقعی تصمیم مالک است) و پاک‌سازی با «اکنون»ِ جلوتر اجرا می‌شود، نه با دستکاری تاریخ‌ها.
+
+| AC | تست‌ها |
+|---|---|
+| AC-21 | بازبینی تهدید: `docs/security/threat-review.md`. حذف به درخواست شخص: `tests/test_privacy.py`: `test_deletion_erases_what_we_store_and_keeps_an_unlinked_skeleton` (درخواست در بررسی لغو، محتوا NULL، مدارک و فایل تیکت `deleted` و از دیسک پاک، تیکت بسته و پیام‌ها پاک، شناسهٔ تلگرام NULL، رضایت و لینک ورود و پیش‌نویس پاک، `erasure_records`؛ اعلان لغو به وکیل می‌رسد و هیچ پیامی به شخص نه)، `test_a_second_tap_or_an_old_button_changes_nothing`، `test_another_persons_button_deletes_nothing` (کاربر B دکمهٔ تأیید A را می‌زند)، `test_deletion_waits_while_the_office_is_working` (با دکمهٔ تأیید کهنه هم)، `test_a_changed_number_of_pending_requests_asks_again`، `test_active_staff_are_refused`. نگهداری: `tests/test_retention.py`: `test_unset_periods_erase_nothing`، `test_each_period_erases_only_what_is_old_enough_once` (اجرای آزمایشی چیزی را عوض نمی‌کند؛ هر مورد یک بار)، `test_an_erased_result_is_not_sent_and_staff_see_the_skeleton`، `test_orphan_files_and_unsent_result_files_are_removed`، `test_an_unfinished_input_is_dropped_after_the_draft_period`. ذخیره‌سازی خصوصی: `test_uploads_are_private_random_and_encrypted` (0700، 0600، نام ۳۲ نویسهٔ تصادفی، بدون بایت‌های PDF و بدون نام اصلی روی دیسک). گزارش دسترسی: `tests/test_access_log.py`: `test_views_and_refusals_are_logged_and_the_owner_reads_them` (دیدن، مدرک، تلاش ردشدهٔ اپراتور؛ گزارش کلی و گزارش یک پرونده)، `test_ticket_views_and_actions_are_kept` (F-6)؛ `tests/test_offline_copy.py`: `test_only_the_owner_reaches_the_privacy_panel` (چهار دکمهٔ جعلی وکیل) |
+| AC-28 | `docs/runbooks/continuity.md`؛ `tests/test_offline_copy.py`: `test_the_page_holds_nothing_readable_and_opens_with_the_password` (کد، تلفن و نام وکیل در فایل نیست؛ ۶۰۰٬۰۰۰ تکرار؛ رمز نادرست رد)، `test_the_owner_gets_a_copy_from_the_panel` (بدون `protect_content`؛ ردیف `offline_copies` و `access_logs`)، `test_without_a_password_there_is_no_copy`، `test_the_daily_copy_goes_only_when_the_list_changed`، `test_the_cli_writes_a_private_copy_and_logs_it`، `test_the_cli_retention_dry_run_changes_nothing`، `test_a_short_offline_password_is_refused`؛ `test_the_pages_own_script_decrypts_it` در image آزمون skip می‌شود (Node ندارد) و روی میزبان با `tests/offline_js_check.py` اجرا شد (جدول پایین). رضایت نسخه‌دار تماس: `phone_contact` نسخهٔ ۱ از برش ۳ (`tests/test_quotes.py::test_accept_then_share_own_phone`)؛ تلفن فقط با همین رضایت در نسخهٔ آفلاین می‌آید |
+| AC-03 | `tests/test_privacy.py::test_every_deletion_screen_leads_back_to_the_menu` (ح۲ → ح۱ → منو، `/privacy`، `/menu`)؛ صفحهٔ «اطلاعات شما حذف شد» دکمهٔ منوی اصلی دارد (`test_deletion_erases_…`)؛ صفحه‌های پنل مالک «بازگشت» و «پنل کارکنان» دارند (`test_views_and_refusals_…`)؛ `tests/test_navigation.py` با صفحهٔ حریم خصوصی تازه |
+
+مدرک‌های دیگر: `tests/test_access_log.py`: `test_the_staff_home_is_protected_and_deleted_later` (F15)، `test_the_48_hour_limit_counts_from_the_send_time` (F13)، `test_slice_5_buttons_fit_in_64_bytes`؛ `tests/test_notifications.py::test_protected_messages_are_deleted_after_a_day` با `sent_at`.
+
+| تاریخ | فرمان | نتیجه |
+|---|---|---|
+| ۱۴۰۵/۰۹/۳۰ (2026-12-21) | `make check` پیش از بازبینی | exit 0؛ `119 files already formatted`؛ ruff `All checks passed!`؛ mypy strict `Success: no issues found in 116 source files`؛ `379 passed, 1 skipped in 83.12s` (skip: تست Node) |
+| ۱۴۰۵/۰۹/۳۰ | `docker compose --profile test run --rm test sh -c 'alembic downgrade base && alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic current'` | exit 0؛ `0007 (head)` |
+| ۱۴۰۵/۰۹/۳۰ | downgrade 0007 → 0006 روی DB آزمون با یک کاربر حذف‌شده و یک پیام تیکت پاک‌شده، سپس upgrade | کاربر حذف‌شده `telegram_user_id = -1`، پیام blob صفربایتی؛ دوباره `0007 (head)`؛ سپس DB آزمون از نو ساخته شد |
+| ۱۴۰۵/۰۹/۳۰ | `make migrate`، سپس `docker compose run --rm migrate alembic current` | exit 0؛ `0007 (head)` |
+| ۱۴۰۵/۰۹/۳۰ | `uv run python -m tests.offline_js_check ~/.nvm/versions/node/v22.23.5/bin/node` (میزبان) | `decrypted 1 row(s); wrong password refused`: اسکریپت خود صفحه با WebCrypto ِNode 22 فایل را باز کرد |
+| ۱۴۰۵/۰۹/۳۰ | تمرین runbook: فایل `test_the_cli_writes_a_private_copy_and_logs_it` با `--basetemp` نگه داشته و با Node باز شد | فایل 0600، ۳۹۴۹ بایت؛ با رمز ۱ ردیف و ۷ ستون؛ با رمز نادرست `WRONG`؛ کد پیگیری در متن فایل نیست. با `.env` توسعه ممکن نبود: آن `.env` توکن، شناسهٔ مالک و کلید واقعی ندارد |
+| ۱۴۰۵/۰۹/۳۰ | `docker compose run --rm bot python -m app.cli check-config` | exit 1؛ ۱۰ مورد: TODO_OWNER در چهار متن (`PRIVACY` دیگر نه؛ A-41)، ۲ فایل نمونه، رمز DB توسعه، سه مدت نگهداری، `OFFLINE_COPY_PASSWORD` |
+
+### آزمون دستی برش ۵ در تلگرام (به‌عهدهٔ مالک)
+
+پیش‌نیاز: پیش‌نیاز برش ۴؛ در `.env`: `OFFLINE_COPY_PASSWORD` (دست‌کم ۱۲ نویسه) و برای آزمون مدت‌های کوتاه مثل `RETENTION_DRAFT_DAYS=1`. یک حساب مراجع جدا برای حذف.
+
+| # | گام | نتیجهٔ مورد انتظار | AC |
+|---|---|---|---|
+| ۱ | منوی اصلی → «حریم خصوصی» | فهرست داده‌ها، سه مدت نگهداری و دکمهٔ «حذف اطلاعات من» | AC-21 |
+| ۲ | با مراجعی که درخواست در بررسی دارد: «حذف اطلاعات من» | فهرست آنچه پاک می‌شود و می‌ماند، و اینکه ۱ درخواست لغو می‌شود | AC-21 |
+| ۳ | «بله، اطلاعاتم حذف شود» | پیام تازهٔ «اطلاعات شما حذف شد»؛ وکیل اعلان لغو می‌گیرد؛ پرونده در پنل «محتوای این پرونده پاک شده است» | AC-21 |
+| ۴ | همان دکمه را دوباره بزنید | «اطلاعاتی از شما برای حذف نمانده است.» | AC-21 |
+| ۵ | با مراجعی که پیشنهادش را پذیرفته: «حذف اطلاعات من» | «حذف اطلاعات شما الان ممکن نیست» با کد درخواست | AC-21 |
+| ۶ | مالک: `/staff` → «حریم خصوصی و نگهداری» → «گزارش دسترسی» | دیدن‌های گام‌های بالا با نقش، زمان و کد | AC-21 |
+| ۷ | مالک: یک پرونده → «دسترسی‌ها به این پرونده» | فقط دیدن‌های همان پرونده و مدارکش | AC-21 |
+| ۸ | مالک: «فرستادن نسخهٔ آفلاین»؛ فایل را روی رایانه ذخیره و در مرورگر بدون اینترنت باز کنید | پرسش رمز؛ با رمز درست جدول درخواست‌های باز، با رمز نادرست پیام خطا | AC-28 |
+| ۹ | با حساب وکیل همان دکمه‌ها (از پیام‌های قدیمی مالک forward نمی‌شوند؛ با `/staff` وکیل دکمه‌ای ندارد) | دکمه‌ای نیست | AC-21 |
+| ۱۰ | یک روز بعد از گام ۸ و پس از ثبت درخواست تازه | نسخهٔ خودکار با «این نسخه خودکار فرستاده شد» | AC-28 |
+| ۱۱ | `docker compose run --rm bot python -m app.cli retention --dry-run` | شمار آنچه پاک می‌شد؛ چیزی پاک نمی‌شود | AC-21 |
+| ۱۲ | در هر صفحهٔ تازه `/menu` | منوی اصلی | AC-03 |
+| ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ رمز، تلفن یا متنی | AC-21 |
 
