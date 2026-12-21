@@ -207,6 +207,8 @@ def ticket(view: TicketView) -> Rendered:
             request=request_line(view.request_code),
             status=TICKET_STATUS.get(t.status, ""),
         )
+        if t.erased_at is not None:
+            return "\n\n".join([head, fa.TICKET_ERASED])
         return "\n\n".join([head, *_messages(view.messages, v, staff=False)])
 
     text = fit(render, values, order)
@@ -283,7 +285,10 @@ def staff_ticket(view: TicketView, member: StaffMember) -> Rendered:
             assignee=assignee,
             created=jalali_datetime(t.created_at),
         )
-        parts = [head, *_messages(view.messages, v, staff=True)]
+        if t.erased_at is not None:
+            parts = [head, fa.TICKET_ERASED]
+        else:
+            parts = [head, *_messages(view.messages, v, staff=True)]
         if view.undelivered:
             parts.append(fa.CASE_UNDELIVERED.format(n=fa_digits(view.undelivered)))
         if view.files:

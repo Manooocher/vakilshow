@@ -12,7 +12,7 @@ from app.config import Settings, load
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging, log_event
 from app.services import heartbeat, staff
-from app.services.container import build_services
+from app.services.container import build_services, retention_policy
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 
@@ -40,7 +40,13 @@ async def run(settings: Settings) -> int:
         proxy=proxy.get_secret_value() if proxy else None,
     )
     cipher = settings.cipher()
-    services = build_services(cipher, FileStorage(settings.uploads_dir))
+    offline = settings.offline_copy_password
+    services = build_services(
+        cipher,
+        FileStorage(settings.uploads_dir),
+        retention_policy(settings),
+        offline_password=None if offline is None else offline.get_secret_value(),
+    )
     dp = build_dispatcher(
         sessionmaker, FileStorage(settings.files_dir), settings.allowed_sources(), services
     )
@@ -57,7 +63,9 @@ async def run(settings: Settings) -> int:
             # Polling retries on its own; crashing here would hide an outage in a restart loop.
             log_event(logger, "telegram.unreachable_at_start", level=logging.WARNING)
         beat_task = asyncio.create_task(heartbeat.run(sessionmaker, bot, stop))
-        work_task = asyncio.create_task(worker.run(bot, sessionmaker, cipher, stop))
+        work_task = asyncio.create_task(
+            worker.run(bot, sessionmaker, cipher, stop, services.privacy)
+        )
         # Pending updates are processed, not dropped: they are messages people sent while
         # the bot was down.
         await dp.start_polling(bot, allowed_updates=ALLOWED_UPDATES, drop_pending_updates=False)

@@ -93,11 +93,14 @@ async def test_lawyer_opens_the_case_from_the_queue_as_a_protected_message(
         fa.BTN_CASE_BACK,
         fa.BTN_STAFF_HOME,
     ]
-    [deletion] = await rows(session, PendingMessageDeletion)
-    assert deletion.chat_id == LAWYER_TG
-    assert deletion.done_at is None
-    hours = (deletion.delete_due_at - heartbeat.now_utc()).total_seconds() / 3600
-    assert 23.9 < hours <= 24
+    # The /staff home (F15) and the case: both protected messages are deleted in 24 hours.
+    deletions = await rows(session, PendingMessageDeletion)
+    assert len(deletions) == 2
+    for deletion in deletions:
+        assert deletion.chat_id == LAWYER_TG
+        assert deletion.done_at is None
+        hours = (deletion.delete_due_at - heartbeat.now_utc()).total_seconds() / 3600
+        assert 23.9 < hours <= 24
 
 
 async def test_owner_sees_every_case_and_may_ask_but_not_quote(
@@ -113,6 +116,7 @@ async def test_owner_sees_every_case_and_may_ask_but_not_quote(
     assert labels(message.reply_markup) == [
         "مدرک ۱",
         fa.BTN_CASE_ASK,
+        fa.BTN_CASE_ACCESS,  # the OWNER only (slice 5, ک۴۸)
         fa.BTN_CASE_BACK,
         fa.BTN_STAFF_HOME,
     ]

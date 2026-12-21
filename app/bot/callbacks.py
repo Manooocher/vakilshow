@@ -123,6 +123,11 @@ class StaffAct(StrEnum):
     TICKET_REFER_YES = "ufy"
     TICKET_CLOSE = "ux"
     TICKET_CLOSE_YES = "uxy"
+    # Slice 5 (docs/ux/flows.md, برش ۵), OWNER only
+    PRIVACY = "pv"
+    ACCESS_LOG = "pa"
+    CASE_ACCESS = "pc"  # id: request
+    OFFLINE_COPY = "po"
 
 
 class Staff(CallbackData, prefix="s"):
@@ -201,3 +206,17 @@ class TicketAct(StrEnum):
 class TicketButton(CallbackData, prefix="tk"):
     ticket_id: DbId
     act: TicketAct
+
+
+class DeleteAct(StrEnum):
+    ASK = "a"  # «حذف اطلاعات من»: show what deletion means, or why it is not possible
+    YES = "y"  # «بله، اطلاعاتم حذف شود»
+
+
+class DeleteData(CallbackData, prefix="dd"):
+    """The person's deletion (ح۲-ح۵). uid and n are the account and the number of pending
+    requests the confirm screen was drawn for: a stale button changes nothing."""
+
+    act: DeleteAct
+    uid: Annotated[int, Field(ge=0, le=2**63 - 1)] = 0
+    n: Annotated[int, Field(ge=0, le=10_000)] = 0

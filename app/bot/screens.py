@@ -22,10 +22,6 @@ def home() -> Rendered:
     return fa.MAIN_MENU, kb.main_menu()
 
 
-def privacy() -> Rendered:
-    return fa.PRIVACY, kb.back_to(Screen.HOME)
-
-
 async def files_list(session: AsyncSession) -> Rendered:
     files = await catalog.list_files(session)
     if not files:

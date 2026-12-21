@@ -460,6 +460,12 @@ async def result_button(
         await callback.answer(fa.REQUEST_NOT_FOUND_TOAST)
         await screens.show(callback, bot, await _list(session, db_user, services))
         return
+    if isinstance(outcome, cc.Erased):
+        detail = await my_requests.detail(session, db_user.id, outcome.request_id)
+        await callback.answer(fa.RESULT_ERASED_TOAST)
+        if detail is not None:
+            await screens.show(callback, bot, fs.request_detail(detail))
+        return
     await callback.answer()
     chat = callback.from_user.id
     code = outcome.request.tracking_code

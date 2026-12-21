@@ -5,6 +5,7 @@ Handlers only translate. Who may see and do what is decided in app.services (sta
 lawyers), on every press: a button someone forged or kept gets the same checks as a fresh one.
 """
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -18,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot import case_screens as cs
 from app.bot import keyboards as kb
-from app.bot import protected, screens
+from app.bot import offline_copy, protected, screens
+from app.bot import privacy_screens as ps
 from app.bot import support_screens as ss
 from app.bot.callbacks import Staff, StaffAct
 from app.bot.handlers import fallback
@@ -49,6 +51,10 @@ OWNER_ONLY = {
     StaffAct.SERVICE,
     StaffAct.ACTIVATE,
     StaffAct.DEACTIVATE_SERVICE,
+    StaffAct.PRIVACY,
+    StaffAct.ACCESS_LOG,
+    StaffAct.CASE_ACCESS,
+    StaffAct.OFFLINE_COPY,
 }
 EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
 STAFF_INPUTS = (
@@ -89,7 +95,7 @@ async def home_screen(
 
 
 async def on_staff_command(
-    message: Message, session: AsyncSession, db_user: User, services: AppServices
+    message: Message, bot: Bot, session: AsyncSession, db_user: User, services: AppServices
 ) -> None:
     member = await staff_service.active(session, db_user.id)
     if member is None:
@@ -97,8 +103,10 @@ async def on_staff_command(
         log_event(logger, "staff.access_denied", user_id=db_user.id, via="command")
         await message.answer(fa.UNKNOWN_TEXT, reply_markup=kb.to_main_menu())
         return
+    # Protected and deleted after 24 hours like a case, so the queues it leads to (edits of
+    # this message) are protected too (verifier F15).
     text, markup = await home_screen(session, member, services)
-    await message.answer(text, reply_markup=markup)
+    await protected.send(bot, session, message.chat.id, text, markup)
 
 
 async def on_staff_button(
@@ -675,6 +683,65 @@ async def _ticket_close_yes(ctx: Ctx) -> None:
     await show_ticket(ctx, ctx.data.id, new=False, toast=toast or fa.STAFF_STALE_TOAST)
 
 
+# Privacy panel, access log, offline copy (ک۴۶-ک۵۰; OWNER only, checked above and again in
+# the service)
+async def _privacy(ctx: Ctx) -> None:
+    view = await ctx.services.privacy.panel(ctx.session, ctx.member)
+    if view is None:
+        await ctx.callback.answer(fa.STAFF_ROLE_TOAST)
+        return
+    await _show(ctx, ps.panel(view))
+
+
+async def _access_log(ctx: Ctx) -> None:
+    rows = await ctx.services.privacy.access_log(ctx.session, ctx.member)
+    if rows is None:
+        await ctx.callback.answer(fa.STAFF_ROLE_TOAST)
+        return
+    await _show(ctx, ps.access_log(rows))
+
+
+async def _case_access(ctx: Ctx) -> None:
+    code = await ctx.services.privacy.case_code(ctx.session, ctx.member, ctx.data.id)
+    rows = await ctx.services.privacy.access_log(ctx.session, ctx.member, ctx.data.id)
+    if code is None or rows is None:
+        await ctx.callback.answer(fa.STAFF_NOT_FOUND_TOAST)
+        return
+    await _show(ctx, ps.case_access(code, ctx.data.id, rows))
+
+
+async def _offline_copy(ctx: Ctx) -> None:
+    privacy = ctx.services.privacy
+    password = privacy.offline_password
+    if password is None:
+        await ctx.callback.answer(fa.OFFLINE_COPY_UNSET_TOAST)
+        return
+    rows = await privacy.open_cases(ctx.session)
+    page = await asyncio.to_thread(offline_copy.render, rows, password, ctx.now)
+    sent = True
+    try:
+        # Not protected: the OWNER must be able to save it (flows.md, ک۴۹).
+        await ctx.bot.send_document(
+            ctx.callback.from_user.id,
+            BufferedInputFile(page, filename=offline_copy.filename(ctx.now)),
+            caption=ps.offline_caption(ctx.now, len(rows), daily=False),
+        )
+    except TelegramAPIError as exc:
+        sent = False
+        log_event(
+            logger, "offline_copy.send_failed", level=logging.WARNING, error=type(exc).__name__
+        )
+    await privacy.record_offline_copy(
+        ctx.session,
+        trigger="owner",
+        staff_id=ctx.member.id,
+        open_count=len(rows),
+        digest=offline_copy.digest(rows, password),
+        sent=sent,
+    )
+    await ctx.callback.answer(fa.OFFLINE_COPY_SENT_TOAST if sent else fa.OFFLINE_COPY_FAILED_TOAST)
+
+
 ACTIONS = {
     StaffAct.HOME: _home,
     StaffAct.QUEUE: _queue,
@@ -718,6 +785,10 @@ ACTIONS = {
     StaffAct.TICKET_REFER_YES: _ticket_refer_yes,
     StaffAct.TICKET_CLOSE: _ticket_close,
     StaffAct.TICKET_CLOSE_YES: _ticket_close_yes,
+    StaffAct.PRIVACY: _privacy,
+    StaffAct.ACCESS_LOG: _access_log,
+    StaffAct.CASE_ACCESS: _case_access,
+    StaffAct.OFFLINE_COPY: _offline_copy,
 }
 
 

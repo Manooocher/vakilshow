@@ -77,13 +77,13 @@ async def test_conversation_leaves_no_text_in_logs(captured: io.StringIO, tg: Fa
 async def test_handler_failure_logs_type_only_and_tells_the_person(
     captured: io.StringIO, tg: FakeTelegram, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.bot import screens
+    from app.bot import privacy_screens
     from app.texts import fa
 
-    def explode() -> tuple[str, object]:
+    def explode(*_: object) -> tuple[str, object]:
         raise RuntimeError(SECRET_TEXT)
 
-    monkeypatch.setattr(screens, "privacy", explode)
+    monkeypatch.setattr(privacy_screens, "privacy", explode)
     await tg.send_text(111, "/privacy")
     out = captured.getvalue()
     assert "update.failed" in out

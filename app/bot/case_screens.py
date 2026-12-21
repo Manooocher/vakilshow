@@ -184,6 +184,7 @@ def staff_home(
         rows += [
             [_s(fa.BTN_STAFF_LAWYERS, StaffAct.LAWYERS)],
             [_s(fa.BTN_STAFF_TEAM, StaffAct.TEAM)],
+            [_s(fa.BTN_STAFF_PRIVACY, StaffAct.PRIVACY)],
         ]
     rows.append([_nav(fa.BTN_MAIN_MENU, Screen.HOME)])
     return text, _markup(*rows)
@@ -225,8 +226,35 @@ def search_not_found() -> Rendered:
 
 
 # Staff: the case
+def _erased_case(view: CaseView) -> Rendered:
+    request = view.request
+    parts = [
+        fa.STAFF_CASE_ERASED.format(
+            code=escape(request.tracking_code),
+            status=STATUS_LABELS[request.status],
+            service=escape(view.service.title),
+            submitted=jalali_datetime(request.submitted_at),
+            erased=fa.CASE_ERASED,
+        )
+    ]
+    if view.reason_code is not None and request.status == "cancelled_by_office":
+        parts.append(fa.CASE_STOP_REASON.format(reason=STOP_REASONS.get(view.reason_code, "")))
+    elif view.reason_code is not None:
+        parts.append(fa.CASE_REJECTED_REASON.format(reason=REASONS.get(view.reason_code, "")))
+    if view.cancelled_by_customer:
+        parts.append(fa.CASE_CANCELLED_BY_CUSTOMER)
+    parts.append(fa.CASE_AUTO_DELETE)
+    rows = []
+    if view.sees_access_log:
+        rows.append([_s(fa.BTN_CASE_ACCESS, StaffAct.CASE_ACCESS, request.id)])
+    rows.append([_s(fa.BTN_CASE_BACK, StaffAct.QUEUE), _s(fa.BTN_STAFF_HOME, StaffAct.HOME)])
+    return "\n\n".join(parts), _markup(*rows)
+
+
 def case(view: CaseView) -> Rendered:
     request = view.request
+    if request.erased_at is not None:
+        return _erased_case(view)
     answers = view.answers
     values = {
         "description": answers.get("description", ""),
@@ -329,6 +357,8 @@ def case(view: CaseView) -> Rendered:
     ):
         if action in view.actions:
             rows.append([_s(label, act, request.id)])
+    if view.sees_access_log:
+        rows.append([_s(fa.BTN_CASE_ACCESS, StaffAct.CASE_ACCESS, request.id)])
     rows.append([_s(fa.BTN_CASE_BACK, StaffAct.QUEUE), _s(fa.BTN_STAFF_HOME, StaffAct.HOME)])
     return text, _markup(*rows)
 

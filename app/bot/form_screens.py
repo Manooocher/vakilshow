@@ -257,7 +257,9 @@ def request_detail(detail: RequestDetail) -> Rendered:
         submitted=jalali_datetime(detail.request.submitted_at),
         docs=fa_digits(detail.documents),
     )
-    if detail.stop_reason is not None:
+    if detail.request.erased_at is not None:
+        text += "\n\n" + fa.DETAIL_ERASED
+    elif detail.stop_reason is not None:
         text += "\n\n" + fa.DETAIL_STOP_REASON.format(
             reason=STOP_REASON_LABELS.get(detail.stop_reason, "")
         )

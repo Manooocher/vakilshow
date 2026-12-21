@@ -9,20 +9,26 @@ python -m app.cli add-licence --provider-id P --licence-number L --issuer I --va
                                           (a renewal; the OWNER verifies it in /staff)
 python -m app.cli set-service --code C --provider-id P --title T --description D \
     --out-of-scope O --documents R      (creates it inactive; the OWNER activates it in /staff)
+python -m app.cli retention [--dry-run]   run the retention clean-up now (or only count)
+python -m app.cli export-open-cases PATH  write the encrypted offline copy of open cases
+                                          (PATH - writes to standard output)
 """
 
 import argparse
 import asyncio
+import os
 import sys
 from pathlib import Path
 
-from app.config import CoreSettings, load
+from app.bot import offline_copy
+from app.config import CoreSettings, Settings, load
 from app.crypto import generate_key
 from app.db import create_engine, create_sessionmaker
 from app.logging import configure_logging
 from app.persian import parse_jalali, tehran_today
 from app.repositories import catalog as catalog_repo
 from app.services import catalog, heartbeat, lawyers, legal_services
+from app.services.container import AppServices, build_services, retention_policy
 from app.startup_checks import production_problems
 from app.storage import FileStorage
 from app.texts import fa
@@ -174,6 +180,71 @@ async def set_service(settings: CoreSettings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _services(settings: Settings) -> AppServices:
+    offline = settings.offline_copy_password
+    return build_services(
+        settings.cipher(),
+        FileStorage(settings.uploads_dir),
+        retention_policy(settings),
+        offline_password=None if offline is None else offline.get_secret_value(),
+    )
+
+
+async def retention(settings: Settings, args: argparse.Namespace) -> int:
+    unset = settings.retention_unset()
+    if unset:
+        print(f"not set, so not erased: {', '.join(unset)}")
+    engine = create_engine(settings)
+    try:
+        counts = await _services(settings).privacy.sweep(
+            create_sessionmaker(engine), heartbeat.now_utc(), dry_run=args.dry_run
+        )
+    finally:
+        await engine.dispose()
+    verb = "would erase" if args.dry_run else "erased"
+    print(
+        f"{verb}: {counts.drafts} draft(s), {counts.requests} request(s), "
+        f"{counts.tickets} ticket(s), {counts.inputs} unfinished input(s), {counts.files} file(s)"
+    )
+    return 0
+
+
+def _write_private(target: Path, data: bytes) -> None:
+    with open(target, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as handle:
+        handle.write(data)
+
+
+async def export_open_cases(settings: Settings, args: argparse.Namespace) -> int:
+    privacy = _services(settings).privacy
+    password = privacy.offline_password
+    if password is None:
+        print("OFFLINE_COPY_PASSWORD is not set", file=sys.stderr)
+        return 1
+    now = heartbeat.now_utc()
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            rows = await privacy.open_cases(session)
+            page = await asyncio.to_thread(offline_copy.render, rows, password, now)
+            if args.path == "-":
+                sys.stdout.buffer.write(page)
+                sys.stdout.flush()
+            else:
+                await asyncio.to_thread(_write_private, Path(args.path), page)
+            await privacy.record_offline_copy(
+                session,
+                trigger="server",
+                staff_id=None,
+                open_count=len(rows),
+                digest=offline_copy.digest(rows, password),
+                sent=True,
+            )
+    finally:
+        await engine.dispose()
+    print(f"{len(rows)} open request(s)", file=sys.stderr)
+    return 0
+
+
 async def check_config(settings: CoreSettings) -> int:
     engine = create_engine(settings)
     try:
@@ -218,11 +289,23 @@ def main(argv: list[str] | None = None) -> int:
     service.add_argument("--out-of-scope", required=True)
     service.add_argument("--documents", required=True)
     service.add_argument("--sort-order", type=int, default=0)
+    sweep = sub.add_parser("retention")
+    sweep.add_argument("--dry-run", action="store_true")
+    export = sub.add_parser("export-open-cases")
+    export.add_argument("path")
     args = parser.parse_args(argv)
     if args.command == "generate-key":
         # Needs no settings: it is how the first key is made.
         print(generate_key())
         return 0
+
+    if args.command in ("retention", "export-open-cases"):
+        # These read encrypted data, so they need the key (and the offline password).
+        full = load(Settings)
+        configure_logging(full.log_level, secrets=full.secrets())
+        if args.command == "retention":
+            return asyncio.run(retention(full, args))
+        return asyncio.run(export_open_cases(full, args))
 
     settings = load(CoreSettings)
     configure_logging(

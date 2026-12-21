@@ -6,9 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.bot import case_screens as cs
 from app.bot import form_screens as fs
 from app.bot import keyboards as kb
+from app.bot import privacy_screens as ps
 from app.bot import screens
 from app.models import User
 from app.services import heartbeat, staff, users
+from app.services.container import AppServices
 from app.texts import fa
 
 
@@ -53,8 +55,8 @@ async def on_cancel(message: Message, left_form: bool = False) -> None:
     await message.answer(text, reply_markup=kb.main_menu())
 
 
-async def on_privacy(message: Message) -> None:
-    text, markup = screens.privacy()
+async def on_privacy(message: Message, services: AppServices) -> None:
+    text, markup = ps.privacy(services.privacy.policy)
     await message.answer(text, reply_markup=markup)
 
 

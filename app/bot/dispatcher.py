@@ -16,6 +16,7 @@ from app.bot.handlers import (
     inputs,
     my_requests,
     navigation,
+    privacy,
     request_form,
     staff,
     start,
@@ -56,6 +57,7 @@ def build_dispatcher(
         # Before the form: the phone keyboard's buttons must not be read as form answers.
         customer_cases.build_router(),
         support.build_router(),
+        privacy.build_router(),
         navigation.build_router(),
         files.build_router(),
         request_form.build_router(),

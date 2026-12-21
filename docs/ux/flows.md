@@ -2754,7 +2754,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 | حذف وقتی فرمی نیمه‌کاره یا ورودی‌ای باز است | آن هم حذف می‌شود |
 | اعلانی که پس از حذف یا پاک‌شدن محتوا در صف مانده | فرستاده نمی‌شود و «نرسید» شمرده نمی‌شود |
 | «دریافت نتیجه» برای درخواستی که محتوایش پاک شده | پاسخ کلیک `RESULT_ERASED_TOAST` و جزئیات تازه |
-| نسخهٔ آفلاین وقتی `OFFLINE_COPY_PASSWORD` تعیین نشده | پاسخ کلیک `OFFLINE_COPY_NO_PASSWORD_TOAST` |
+| نسخهٔ آفلاین وقتی `OFFLINE_COPY_PASSWORD` تعیین نشده | پاسخ کلیک `OFFLINE_COPY_UNSET_TOAST` |
 | فرستادن نسخهٔ آفلاین به تلگرام ممکن نشد | پاسخ کلیک `OFFLINE_COPY_FAILED_TOAST`؛ ارسال خودکار ساعت بعد دوباره امتحان می‌شود |
 | رمز اشتباه در فایل آفلاین | `OFFLINE_HTML_WRONG` در همان صفحه |
 | مرورگری که رمزگشایی ندارد | `OFFLINE_HTML_NO_CRYPTO` |
@@ -2892,8 +2892,8 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 هنوز اجرا نشده است
 ```
 
-```fa:OFFLINE_STATE_NO_PASSWORD
-رمز آن تعیین نشده است (`OFFLINE_COPY_PASSWORD`)
+```fa:OFFLINE_STATE_UNSET
+رمز آن تعیین نشده است (<code>OFFLINE_COPY_PASSWORD</code>)
 ```
 
 ```fa:OFFLINE_STATE_NEVER
@@ -2993,7 +2993,7 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 نسخهٔ آفلاین در پیام بعد آمد.
 ```
 
-```fa:OFFLINE_COPY_NO_PASSWORD_TOAST
+```fa:OFFLINE_COPY_UNSET_TOAST
 رمز نسخهٔ آفلاین در تنظیمات سرور تعیین نشده است.
 ```
 
@@ -3068,6 +3068,21 @@ TODO_OWNER[راه تماس مستقیم با دفتر]
 
 ```fa:OFFLINE_COL_PHONE
 تلفن مراجع
+```
+
+```fa:STAFF_CASE_ERASED
+پرونده:
+<code>{code}</code>
+
+وضعیت: {status}
+خدمت: {service}
+زمان ثبت: {submitted}
+
+{erased}
+```
+
+```fa:ACCESS_WHAT_TICKET_DENIED
+تلاش برای دیدن تیکتی بیرون از دسترسی
 ```
 
 ## ماشین وضعیت درخواست خدمت (همهٔ ردیف‌ها پیاده‌سازی‌شده: ۱ تا ۹ در برش ۲ و ۳، ۱۰ تا ۱۶ در برش ۴)

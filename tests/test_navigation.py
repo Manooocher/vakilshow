@@ -6,11 +6,15 @@ from aiogram.methods import EditMessageText, SendMessage
 from aiogram.types import InlineKeyboardMarkup
 
 from app.bot.callbacks import Nav, OpenFile, Screen
+from app.bot.privacy_screens import privacy
+from app.services.privacy import RetentionPolicy
 from app.texts import fa
 from tests.conftest import MakeFile
 from tests.harness import FakeTelegram
 
 HOME = Nav(screen=Screen.HOME).pack()
+# The privacy page as shown while no retention period is set (the test configuration).
+PRIVACY_TEXT = privacy(RetentionPolicy())[0]
 
 
 def buttons(markup: object) -> dict[str, str]:
@@ -24,7 +28,7 @@ def buttons(markup: object) -> dict[str, str]:
         (fa.BTN_FILES, fa.FILES_EMPTY),
         (fa.BTN_REQUEST, fa.REQUEST_CLOSED.format(contact=fa.OFFICE_CONTACT)),
         (fa.BTN_SUPPORT, fa.SUPPORT_HOME),
-        (fa.BTN_PRIVACY, fa.PRIVACY),
+        (fa.BTN_PRIVACY, PRIVACY_TEXT),
     ],
 )
 async def test_each_menu_button_edits_to_its_screen_and_back_returns_home(
@@ -91,7 +95,7 @@ async def test_cancel_with_nothing_in_progress_says_so(tg: FakeTelegram) -> None
 
 async def test_privacy_command(tg: FakeTelegram) -> None:
     await tg.send_text(111, "/privacy")
-    assert tg.of_type(SendMessage)[0].text == fa.PRIVACY
+    assert tg.of_type(SendMessage)[0].text == PRIVACY_TEXT
 
 
 @pytest.mark.parametrize("data", ["m:old", "zz:1", "f:abc", "g:1:bad!", "g:1", "m:home:extra"])
