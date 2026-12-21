@@ -139,7 +139,15 @@ async def _locked(
         _remove_partials(folder)
         with await asyncio.to_thread(_create_private, part) as handle:
             hashing = _Hashing(handle)
-            made = await archive.make(settings, engine, hashing, settings.backup_public_key, now)
+            made = await archive.make(
+                settings,
+                engine,
+                hashing,
+                settings.backup_public_key,
+                now,
+                run_id=run_id,
+                file_name=name,
+            )
             handle.flush()
             os.fsync(handle.fileno())
         part.rename(folder / name)

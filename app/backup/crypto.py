@@ -16,7 +16,7 @@ reordered, dropped, or cut off, and nothing may follow the final chunk.
 import base64
 import binascii
 import hashlib
-from typing import BinaryIO, Protocol
+from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -42,6 +42,10 @@ _INFO = b"vakil backup v1"
 
 class Sink(Protocol):
     def write(self, data: bytes, /) -> int: ...
+
+
+class Source(Protocol):
+    def read(self, size: int = -1, /) -> bytes: ...
 
 
 class BackupKeyError(ValueError):
@@ -140,7 +144,7 @@ class EncryptingWriter:
             self._closed = True
 
 
-def _read_exact(src: BinaryIO, size: int) -> bytes:
+def _read_exact(src: Source, size: int) -> bytes:
     data = bytearray()
     while len(data) < size:
         part = src.read(size - len(data))
@@ -154,7 +158,7 @@ class DecryptingReader:
     """A read-only stream over a backup (enough for tarfile's "r|" mode). Every byte it
     returns has been authenticated; damage raises BackupDamagedError."""
 
-    def __init__(self, src: BinaryIO, private: X25519PrivateKey) -> None:
+    def __init__(self, src: Source, private: X25519PrivateKey) -> None:
         try:
             header = _read_exact(src, HEADER_BYTES)
         except BackupDamagedError:

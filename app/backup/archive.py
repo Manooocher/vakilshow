@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import IO, Any, BinaryIO
 
-from sqlalchemy import func, select, table, text
+from sqlalchemy import func, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.backup.crypto import (
@@ -42,7 +42,7 @@ from app.backup.crypto import (
 )
 from app.config import CoreSettings, StorageSettings
 from app.crypto import Cipher, DecryptionError, decode_key
-from app.models import Attachment, FreeFile
+from app.models import Attachment, BackupRun, FreeFile
 from app.services.documents import file_context
 from app.storage import FileStorage
 
@@ -198,8 +198,12 @@ async def make(
     out: Sink,
     recipient_text: str,
     now: datetime,
+    *,
+    run_id: int = 0,
+    file_name: str = "",
 ) -> Made:
-    """Write one encrypted backup to `out`."""
+    """Write one encrypted backup to `out`. run_id and file_name name the backup_runs row of
+    this backup, which the dump holds as still running: a restore completes it."""
     recipient = load_public_key(recipient_text)
     uploads = FileStorage(settings.uploads_dir)
     free = FileStorage(settings.files_dir)
@@ -232,6 +236,8 @@ async def make(
             "tables": counts,
             "data_key_id": settings.data_encryption_key_id,
             "data_key_fingerprint": key_fingerprint(settings),
+            "run_id": run_id,
+            "file_name": file_name,
         }
         when = now.timestamp()
 
@@ -364,7 +370,8 @@ async def restore(
     ):
         raise NotEmptyError("restore only into an empty database and empty folders")
     with tempfile.NamedTemporaryFile(prefix="restore-", suffix=".dump") as dump:
-        reader = DecryptingReader(src, private)
+        counted = _Counting(src)
+        reader = DecryptingReader(counted, private)
         unpacked = await asyncio.to_thread(_unpack, reader, settings, dump)
         dump.flush()
         await _run_pg(
@@ -380,7 +387,51 @@ async def restore(
             pg_env(settings),
             None,
         )
-    return await verify(settings, engine, unpacked)
+    report = await verify(settings, engine, unpacked)
+    if report.ok:
+        await _complete_own_run(engine, unpacked, counted)
+    return report
+
+
+class _Counting:
+    """Counts and hashes the backup file as it is read: the restored row of this backup gets
+    the file's own size and checksum."""
+
+    def __init__(self, src: BinaryIO) -> None:
+        self._src = src
+        self.size = 0
+        self.digest = hashlib.sha256()
+
+    def read(self, size: int = -1, /) -> bytes:
+        data = self._src.read(size)
+        self.size += len(data)
+        self.digest.update(data)
+        return data
+
+
+async def _complete_own_run(engine: AsyncEngine, unpacked: _Unpacked, counted: _Counting) -> None:
+    """The dump was taken while this backup was running, so its row says "running"; left so,
+    the next backup would record it as failed and alert the OWNER. Complete it from the
+    header and from the file just read. Runs after the checks, so they saw the dump as is."""
+    header = unpacked.header
+    run_id = int(header.get("run_id") or 0)
+    if not run_id:
+        return
+    created = datetime.fromisoformat(str(header["created_at"]))
+    async with engine.begin() as conn:
+        await conn.execute(
+            update(BackupRun)
+            .where(BackupRun.id == run_id, BackupRun.status == "running")
+            .values(
+                status="ok",
+                finished_at=created,
+                file_name=str(header.get("file_name") or "") or None,
+                size_bytes=counted.size,
+                sha256=counted.digest.hexdigest(),
+                records=sum(int(v) for v in header["tables"].values()),
+                files=len(unpacked.uploads) + len(unpacked.files),
+            )
+        )
 
 
 async def verify(settings: StorageSettings, engine: AsyncEngine, unpacked: _Unpacked) -> Report:

@@ -137,8 +137,15 @@ async def test_restore_into_an_empty_environment_matches(
     try:
         report = await archive.restore(target, restored, io.BytesIO(blob), SECRET)
         after = await counts(restored)
+        async with restored.connect() as conn:
+            own = (await conn.execute(select(BackupRun))).one()
     finally:
         await restored.dispose()
+    # The dump saw this backup still running; the restore completes its row from the file,
+    # so the next backup there does not report it as failed.
+    assert (own.status, own.file_name) == ("ok", outcome.file_name)
+    assert (own.size_bytes, own.sha256) == (len(blob), outcome.sha256)
+    assert own.records == outcome.records
 
     assert report.ok, report.problems
     assert after == before
