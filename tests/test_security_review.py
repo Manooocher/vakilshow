@@ -3,6 +3,7 @@ threat-review.md, «بازبینی امنیتی برش ۶»). Each test failed b
 
 import stat
 import zlib
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,8 @@ from app.models import (
     StaffMember,
     SupportTicket,
 )
-from app.services import heartbeat, uploads
+from app.repositories import heartbeat as hb_repo
+from app.services import heartbeat, reminders, uploads
 from app.services import staff as staff_service
 from app.services.backups import Backups
 from app.services.documents import check
@@ -198,6 +200,36 @@ async def test_f3_owner_notices_go_to_the_current_owner(
     assert sent_to(tg, OWNER_TG) == []
     [message] = sent_to(tg, NEW_OWNER_TG)
     assert fa.BACKUP_REASON_SPACE in (message.text or "")
+
+
+@pytest.mark.parametrize("template", ["licence_expiring", "bot_was_down"])
+async def test_f3_the_original_owner_notices_go_to_the_current_owner(
+    tg: FakeTelegram,
+    make_service: MakeService,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+    template: str,
+) -> None:
+    """The templates F3 was found on (verifier slice 6, V11: the first F3 test used only a
+    template written with the fix), queued by their real producers before the change."""
+    await make_service(valid_days=25)
+    now = heartbeat.now_utc()
+    if template == "licence_expiring":
+        await reminders.licence_reminders(session, now)
+    else:
+        await hb_repo.start(session, "bot", now - timedelta(hours=2))
+        await hb_repo.beat(session, "bot", now - timedelta(hours=2), telegram_ok=True)
+        await session.commit()
+        await heartbeat.on_startup(sessionmaker, now)
+    queued = await session.scalars(
+        select(Notification).where(Notification.template_key == template)
+    )
+    assert len(queued.all()) == 1
+    await staff_service.sync_owner(session, NEW_OWNER_TG)  # OWNER_TELEGRAM_ID changed
+    await run_worker(tg, sessionmaker, cipher)
+    assert sent_to(tg, OWNER_TG) == []
+    assert len(sent_to(tg, NEW_OWNER_TG)) == 1
 
 
 async def test_f3_without_an_owner_the_notice_is_dropped(

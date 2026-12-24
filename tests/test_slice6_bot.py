@@ -293,3 +293,57 @@ async def test_added_to_a_group_the_bot_leaves_without_a_word(
 async def test_removed_from_a_group_nothing_is_done(tg: FakeTelegram) -> None:
     await tg.add_to_chat(111, -500, "group", joined=False)
     assert tg.requests == []
+
+
+# AC-03 re-check (verifier slice 6, V10)
+
+
+def _buttons(markup: object) -> dict[str, str]:
+    rows = getattr(markup, "inline_keyboard", None) or []
+    return {b.text: b.callback_data for row in rows for b in row}
+
+
+async def test_every_slice6_screen_has_a_way_out(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    file_storage: FileStorage,
+    services: AppServices,
+    cipher: Cipher,
+) -> None:
+    """The backup panel and both alerts lead to the staff home, the staff home to the main
+    menu, and /menu works from each."""
+    tg = make_tg(sessionmaker, file_storage, replace(services, backups=BACKUPS))
+    await owner(session)
+    session.add(failed_run(0.5, "dump"))
+    await session.commit()
+
+    await tg.press(OWNER_TG, s(StaffAct.BACKUP))
+    panel = _buttons(last_inline(tg).reply_markup)
+    assert fa.BTN_STAFF_HOME in panel
+    await tg.press(OWNER_TG, panel[fa.BTN_STAFF_HOME])
+    home = _buttons(last_inline(tg).reply_markup)
+    assert fa.BTN_STAFF_BACKUP in home
+    assert fa.BTN_MAIN_MENU in home
+    await tg.press(OWNER_TG, home[fa.BTN_MAIN_MENU])
+    assert tg.last_screen().text == fa.MAIN_MENU
+
+    now = heartbeat.now_utc()
+    assert await BACKUPS.alerts(session, now) == 1  # the failed backup
+    await run_worker(tg, sessionmaker, cipher)  # sent before a good backup makes it moot
+    session.add(ok_run(40))
+    await session.commit()
+    await session.execute(
+        BackupRun.__table__.delete().where(BackupRun.status == "failed")  # type: ignore[attr-defined]
+    )
+    await session.commit()
+    assert await BACKUPS.alerts(session, now) == 1  # no backup for too long
+    await run_worker(tg, sessionmaker, cipher)
+    alerts = [m for m in sent_to(tg, OWNER_TG) if m.reply_markup is not None]
+    assert len(alerts) == 2
+    for alert in alerts:
+        way = _buttons(alert.reply_markup)
+        assert fa.BTN_STAFF_HOME in way, alert.text
+        await tg.press(OWNER_TG, way[fa.BTN_STAFF_HOME])
+        assert fa.BTN_STAFF_BACKUP in _buttons(last_inline(tg).reply_markup)
+        await tg.send_text(OWNER_TG, "/menu")
+        assert tg.last_screen().text == fa.MAIN_MENU
