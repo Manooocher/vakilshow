@@ -24,6 +24,7 @@ import os
 import re
 import tarfile
 import tempfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ from typing import IO, Any, BinaryIO
 
 from sqlalchemy import func, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.backup.crypto import (
     BackupDamagedError,
@@ -42,8 +44,32 @@ from app.backup.crypto import (
 )
 from app.config import CoreSettings, StorageSettings
 from app.crypto import Cipher, DecryptionError, decode_key
-from app.models import Attachment, BackupRun, FreeFile
-from app.services.documents import file_context
+from app.models import (
+    Attachment,
+    BackupRun,
+    ContactDetail,
+    Delivery,
+    FormDraft,
+    FreeFile,
+    InformationRequest,
+    Payment,
+    PendingInput,
+    Quote,
+    ServiceRequest,
+    SupportMessage,
+)
+from app.services.cases import (
+    answer_context,
+    note_context,
+    phone_context,
+    question_context,
+    reference_context,
+    scope_context,
+)
+from app.services.documents import file_context, name_context
+from app.services.inputs import data_context
+from app.services.intake import draft_context, request_context
+from app.services.support import body_context
 from app.storage import FileStorage
 
 FORMAT = 1
@@ -88,6 +114,8 @@ class Report:
     uploads: int = 0
     free_files: int = 0
     decrypted: int = 0
+    # Encrypted database values opened with the data key, by kind (CASE_TEXT and the rest).
+    sealed: dict[str, int] = field(default_factory=dict)
     missing_at_backup: list[str] = field(default_factory=list)
     orphans: int = 0
     problems: list[str] = field(default_factory=list)
@@ -104,10 +132,61 @@ class Report:
             "uploads": self.uploads,
             "free_files": self.free_files,
             "decrypted": self.decrypted,
+            "sealed_values_opened": self.sealed,
             "missing_at_backup": self.missing_at_backup,
             "orphan_files": self.orphans,
             "problems": self.problems,
         }
+
+
+CASE_TEXT = "case description"
+# Every encrypted column the app writes, the row values its context is built from, and that
+# context, so the restore proves each one opens (verifier slice 6, V1). The same functions
+# the services seal with, so a changed context fails here too. RequestStatusEvent.reason_enc
+# is never written by the app and is not listed.
+type Context = Callable[[Sequence[Any]], str]
+type Column = InstrumentedAttribute[Any]
+SEALED: tuple[tuple[str, Column, tuple[Column, ...], Context], ...] = (
+    (CASE_TEXT, ServiceRequest.answers_enc, (ServiceRequest.tracking_code,),
+     lambda r: request_context(r[1])),
+    ("form draft", FormDraft.answers_enc, (FormDraft.user_id, FormDraft.service_id),
+     lambda r: draft_context(r[1], r[2])),
+    ("document name", Attachment.original_name_enc, (Attachment.storage_key,),
+     lambda r: name_context(r[1])),
+    ("half-written input", PendingInput.data_enc, (PendingInput.user_id,),
+     lambda r: data_context(r[1])),
+    ("office question", InformationRequest.question_enc, (InformationRequest.request_id,),
+     lambda r: question_context(r[1])),
+    ("answer to a question", InformationRequest.answer_enc, (InformationRequest.request_id,),
+     lambda r: answer_context(r[1])),
+    ("quote scope", Quote.scope_enc, (Quote.request_id,), lambda r: scope_context(r[1])),
+    ("phone number", ContactDetail.phone_enc, (ContactDetail.request_id,),
+     lambda r: phone_context(r[1])),
+    ("payment reference", Payment.reference_enc, (Payment.request_id,),
+     lambda r: reference_context(r[1])),
+    ("result note", Delivery.note_enc, (Delivery.request_id,), lambda r: note_context(r[1])),
+    ("support message", SupportMessage.body_enc, (SupportMessage.ticket_id,),
+     lambda r: body_context(r[1])),
+)  # fmt: skip
+
+
+async def _open_sealed(conn: AsyncConnection, cipher: Cipher, report: Report) -> None:
+    """Open every encrypted value in the restored database with the data key, which the
+    restore environment has from its own settings and never from the backup."""
+    for label, column, keys, context in SEALED:
+        table_ = column.class_.__table__
+        rows = await conn.execute(
+            select(table_.c.id, *keys, column).where(column.is_not(None)).order_by(table_.c.id)
+        )
+        opened = 0
+        for row in rows:
+            try:
+                cipher.decrypt(row[-1], context(row))
+            except DecryptionError:
+                report.problems.append(f"{label} {row[0]}: does not open with the data key")
+            else:
+                opened += 1
+        report.sealed[label] = opened
 
 
 def key_fingerprint(settings: StorageSettings) -> str:
@@ -492,4 +571,13 @@ async def verify(settings: StorageSettings, engine: AsyncEngine, unpacked: _Unpa
             report.problems.append(f"document {key}: does not open with the data key")
         else:
             report.decrypted += 1
+    async with engine.connect() as conn:
+        await _open_sealed(conn, cipher, report)
+
+    # A proof that opened nothing proves nothing (verifier slice 6, V2): the owner asked for
+    # at least one document and one case description opened with the separately held key.
+    if report.decrypted == 0:
+        report.problems.append("nothing to prove: no document in the backup was opened")
+    if report.sealed.get(CASE_TEXT, 0) == 0:
+        report.problems.append("nothing to prove: no case description in the backup was opened")
     return report

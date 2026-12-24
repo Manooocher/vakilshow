@@ -26,14 +26,16 @@ from app.backup import archive, runner
 from app.backup.crypto import (
     BackupDamagedError,
     BackupKeyError,
+    DecryptingReader,
     EncryptingWriter,
     generate_keypair,
+    load_private_key,
     load_public_key,
 )
 from app.config import Settings, StorageSettings
-from app.crypto import generate_key
+from app.crypto import decode_key, generate_key
 from app.db import create_engine
-from app.models import Attachment, BackupRun
+from app.models import Attachment, BackupRun, Base, ServiceRequest
 from app.services import heartbeat
 from app.storage import FileStorage
 from tests.case_helpers import OTHER_CUSTOMER, submitted
@@ -155,8 +157,116 @@ async def test_restore_into_an_empty_environment_matches(
     assert checksums(target.uploads_dir) == files_before
     assert checksums(target.files_dir) == free_before
     assert report.decrypted == 2
+    # Both case descriptions and every other encrypted value opened (the owner's check 2).
+    assert report.sealed[archive.CASE_TEXT] == 2
+    assert report.sealed["document name"] == 2
     assert report.orphans == 0
     assert report.missing_at_backup == []
+
+
+@pytest.mark.usefixtures("data")
+async def test_the_backup_does_not_hold_the_data_key(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    """The data key reaches the restore only from its own settings: the decrypted backup
+    holds neither the key's text nor its bytes (verifier slice 6, check 2)."""
+    source = storage_settings(settings, tmp_path)
+    outcome = await back_up(source, engine, sessionmaker)
+    blob = (source.backup_dir / outcome.file_name).read_bytes()
+    reader = DecryptingReader(io.BytesIO(blob), load_private_key(SECRET))
+    plain = b"".join(iter(lambda: reader.read(65536), b""))
+    assert b"PGDMP" in plain  # really the decrypted archive
+    key_text = settings.data_encryption_key.get_secret_value()
+    assert key_text.encode() not in plain
+    assert decode_key(key_text) not in plain
+
+
+async def restore_report(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    empty_database: str,
+) -> archive.Report:
+    source = storage_settings(settings, tmp_path)
+    outcome = await back_up(source, engine, sessionmaker)
+    target = storage_settings(settings, tmp_path / "restored", database_name=empty_database)
+    restored = create_engine(target)
+    try:
+        blob = (source.backup_dir / outcome.file_name).read_bytes()
+        return await archive.restore(target, restored, io.BytesIO(blob), SECRET)
+    finally:
+        await restored.dispose()
+
+
+@pytest.mark.usefixtures("data")
+async def test_a_case_description_that_does_not_open_fails_the_restore(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    session: AsyncSession,
+    tmp_path: Path,
+    empty_database: str,
+) -> None:
+    """Verifier slice 6, V1: damaged case text used to restore as "ok"."""
+    damaged = (await session.scalars(select(ServiceRequest).order_by(ServiceRequest.id))).first()
+    assert damaged is not None
+    damaged.answers_enc = b"not a ciphertext at all"
+    await session.commit()
+    report = await restore_report(settings, engine, sessionmaker, tmp_path, empty_database)
+    assert not report.ok
+    assert f"case description {damaged.id}: does not open with the data key" in report.problems
+    assert report.sealed[archive.CASE_TEXT] == 1
+
+
+@pytest.mark.usefixtures("data")
+async def test_a_document_name_sealed_for_another_file_fails_the_restore(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    session: AsyncSession,
+    tmp_path: Path,
+    empty_database: str,
+) -> None:
+    """A value that is real ciphertext but was sealed for another row fails too."""
+    first, second = (await session.scalars(select(Attachment).order_by(Attachment.id))).all()[:2]
+    first.original_name_enc = second.original_name_enc
+    await session.commit()
+    report = await restore_report(settings, engine, sessionmaker, tmp_path, empty_database)
+    assert f"document name {first.id}: does not open with the data key" in report.problems
+    assert report.sealed["document name"] == 1
+
+
+def test_every_encrypted_column_is_opened_by_the_restore_check() -> None:
+    """A new encrypted column must be added to archive.SEALED with its context."""
+    checked = {(c.class_.__tablename__, c.key) for _, c, _, _ in archive.SEALED}
+    never_written = {("request_status_events", "reason_enc")}
+    encrypted = {
+        (table.name, column.name)
+        for table in Base.metadata.sorted_tables
+        for column in table.columns
+        if column.name.endswith("_enc")
+    }
+    assert encrypted - never_written == checked
+
+
+async def test_a_backup_with_nothing_to_open_proves_nothing(
+    settings: Settings,
+    engine: AsyncEngine,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    empty_database: str,
+) -> None:
+    """Verifier slice 6, V2: an empty database used to restore as "ok" with nothing opened.
+    The restore test must open at least one document and one case description."""
+    report = await restore_report(settings, engine, sessionmaker, tmp_path, empty_database)
+    assert not report.ok
+    assert "nothing to prove: no document in the backup was opened" in report.problems
+    assert "nothing to prove: no case description in the backup was opened" in report.problems
+    assert report.decrypted == 0
 
 
 @pytest.mark.usefixtures("data")

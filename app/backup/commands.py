@@ -141,6 +141,8 @@ async def restore(settings: RestoreSettings, source: str) -> int:
     summary = (
         f"{sum(report.tables.values())} rows in {len(report.tables)} tables, "
         f"{report.uploads} documents ({report.decrypted} opened with the data key), "
+        f"{report.sealed.get(archive.CASE_TEXT, 0)} case descriptions and "
+        f"{sum(report.sealed.values())} encrypted values in all opened, "
         f"{report.free_files} free files"
     )
     if report.ok:
