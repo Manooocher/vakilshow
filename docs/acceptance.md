@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | AC-01 | مالکیت BotFather و کنترل امن توکن | P0 | بررسی مالک | NOT_TESTED | — |
 | AC-02 | منوی اصلی و همهٔ دکمه‌ها کار کنند | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ تا ۵) | BLOCKED (توکن واقعی در `.env` نیست) |
+| AC-03 | بازگشت به منوی اصلی در همهٔ stateها | P1 | ۱ (در هر برش دوباره) | PASS (برش ۱ تا ۶) | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-04 | مدیر غیرمجاز، callback جعلی و دسترسی خارج از پرونده مسدود | P0 | ۳ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-05 | فایل رایگان فقط از مسیر مجاز و با فایل معتبر | P1 | ۱ | PASS | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-06 | فایل پولی بدون پرداخت تأییدشده تحویل نشود | P0 | — | OUT_OF_SCOPE | — |
@@ -23,11 +23,11 @@
 | AC-15 | معرفی نمایشگاه خودرو | P2 | — | OUT_OF_SCOPE | — |
 | AC-16 | سقف سه خدمت سامانهٔ تجارت | P1 | — | OUT_OF_SCOPE | — |
 | AC-17 | تأیید و رد کسب‌وکار | P1 | — | OUT_OF_SCOPE | — |
-| AC-18 | تحویل مخزن کامل و دستور build | P0 | ۶ | NOT_TESTED | — |
+| AC-18 | تحویل مخزن کامل و دستور build | P0 | ۶ | build و `make check` از clone تازه: PASS؛ تحویل مخزن به مالک: BLOCKED (مخزن remote ندارد؛ push یا bundle با مالک) | — |
 | AC-19 | کنترل مالک بر VPS و DB | P0 | بررسی مالک | NOT_TESTED | — |
-| AC-20 | backup رمزگذاری‌شده بیرون از VPS و آزمون restore | P0 | ۶ | NOT_TESTED | — |
+| AC-20 | backup رمزگذاری‌شده بیرون از VPS و آزمون restore | P0 | ۶ | سازوکار و restore در محیط جدا: PASS؛ نگهداری بیرون از سرور و restore روی رایانهٔ دیگر: BLOCKED (`OD_D10`، `OD_D11`) | BLOCKED (توکن واقعی در `.env` نیست) |
 | AC-21 | حفاظت مدارک با مجوز سمت سرور، storage خصوصی و audit؛ بدون ادعای محرمانگی مطلق | P0 | ۵ | PASS (سازوکار و تست‌ها)؛ تصمیم مدت نگهداری BLOCKED (`OD_D13`) | BLOCKED (توکن واقعی در `.env` نیست) |
-| AC-22 | راهنمای مدیریت و مستندات فنی | P1 | ۶ | NOT_TESTED | — |
+| AC-22 | راهنمای مدیریت و مستندات فنی | P1 | ۶ | اسناد و فرمان‌هایشان در clone تازه: PASS؛ walkthrough و تحویل ثبت‌شده: NOT_TESTED (جلسهٔ تحویل با مالک، `docs/handover.md`) | — |
 | AC-23 | مالکیت دامنه و DNS | P2 | — | OUT_OF_SCOPE | — |
 | AC-24 | سقف پنج خدمت حقوقی | P1 | — | OUT_OF_SCOPE | — |
 | AC-25 | اتمیک‌بودن order و entitlement | P0 | — | OUT_OF_SCOPE | — |
@@ -320,3 +320,50 @@
 | ۱۲ | در هر صفحهٔ تازه `/menu` | منوی اصلی | AC-03 |
 | ۱۳ | `make logs` | فقط نام رویداد و شناسه؛ هیچ رمز، تلفن یا متنی | AC-21 |
 
+## مدرک برش ۶
+
+همهٔ آنچه در این بخش آمده در ۱۴۰۵/۱۰/۰۳ (2026-12-24) روی همین رایانه و با دادهٔ ساختگی اجرا شد. گزارش‌های جلسهٔ پیشین برش ۶ مدرک حساب نشدند؛ هر ادعا دوباره اجرا یا با کد سنجیده شد. هیچ مرحله‌ای در تلگرام واقعی آزموده نشد (توکن واقعی در `.env` نیست).
+
+### فرمان‌ها و نتیجه‌ها
+
+| # | چه | فرمان و جا | نتیجه |
+|---|---|---|---|
+| ۱ | همهٔ بررسی‌ها روی کد نهایی | `make check` روی `533bd1e` (پس از آن فقط سند تغییر کرد) | exit 0؛ «137 files already formatted»، ruff «All checks passed!»، mypy «Success: no issues found in 133 source files»، `616 passed, 1 skipped`. آزمونِ ردشده `test_offline_copy.py:72` است: node در image آزمون نیست |
+| ۲ | رفت‌وبرگشت migration | در container آزمون روی `25bd79d`: `alembic downgrade base`، `upgrade head`، دوباره همین دو، `downgrade -1`، `upgrade head` | exit 0؛ نسخه‌ها به ترتیب: خالی، `0008 (head)`، خالی، `0008 (head)`، `0007`، `0008 (head)` |
+| ۳ | ساخت از clone تازه (AC-18) | clone تازهٔ `01f2e54` با پروژهٔ Compose خودش؛ دقیقاً `cp .env.example .env` و `make check` | exit 0؛ `616 passed, 1 skipped` |
+| ۴ | «First run» در README (AC-18، AC-22) | clone تازهٔ `25bd79d` بی image: `make migrate`، سپس `./compose run --rm --no-deps -T bot python -m app.cli generate-key` | هر دو exit 0؛ خروجی فرمان کلید فقط یک سطر (کلید ۴۴ نویسه‌ای) بود |
+| ۵ | پشتیبان‌گیری و آزمون بازیابی (AC-20) | همان clone، `.env` آزمایشی و کلید پشتیبان ساختگی، ۶ نفر ساختگی با `tests/proof_seed.py`؛ `make backup`، `make restore-test`، `make backup-list`، `make backup-copy` | پشتیبان ۱۸۴۳۸۹ بایت، ۶۹ ردیف، ۱۲ فایل. «restore check passed: 69 rows in 34 tables, 11 documents (11 opened with the data key), 6 case descriptions and 20 encrypted values in all opened, 1 free files». فهرست: «restore ok 2026-12-24». checksum فایل کپی‌شده با sha256 فهرست یکی بود |
+| ۶ | بازیابی واقعی طبق runbook روی «سرور تازه» (AC-20، AC-22) | clone دوم بی image، همان `DATA_ENCRYPTION_KEY`: `./compose build bot`، `./compose up -d db`، فرمان بازیابی گام ۳ با فایل کپی‌شده، سپس `make migrate` | بازیابی exit 0 با همان خط «restore check passed»؛ در پایگاه دادهٔ بازیابی‌شده ۶ درخواست و ۱۱ مدرک؛ migrate پس از آن exit 0 |
+| ۷ | نبودن متن آشکار روی دیسک | در همان clone: `/proc/mounts` در container ربات؛ نام متغیرهای محیط container بازیابی | `/tmp` از نوع `tmpfs`. از متغیرهای حساس فقط `DATA_ENCRYPTION_KEY` و `DATA_ENCRYPTION_KEY_ID` به محیط بازیابی رسید؛ `BOT_TOKEN` و `BACKUP_PUBLIC_KEY` نه |
+| ۸ | جدایی پروژهٔ Compose هر checkout | clone تازه روی شاخهٔ `slice-6` پس از `83af4d8`، هم‌زمان با بالا بودن محیط توسعه: `make migrate`، seed، `make backup`، `make restore-test`، با `docker events` | آزمون بازیابی گذشت (۶۹ ردیف، ۱۱ مدرک). شناسه و زمان ساخت containerهای توسعه و فهرست volumeها پیش و پس یکی بود. در ۴۴۴ رویداد، volumeهای توسعه را فقط container ربات خود این پروژه mount کرد؛ containerهای آزمون بازیابی هیچ رویداد volume نداشتند. در اجراهای ۳ تا ۷ هم وضعیت محیط توسعه پیش و پس یکی بود |
+| ۹ | محیط توسعه پس از جدایی | `make up` در این checkout با volumeهای موجود | `db` سالم، migrate exit 0 (`0008`)، دادهٔ قبلی سر جایش. ربات دوباره شروع می‌شود چون `.env` پیکربندی معتبر ندارد؛ گزارشش فقط نام متغیرها و نوع خطاست |
+| ۱۰ | پیام خطای پیکربندی بی مقدار | `tests/test_config_no_echo.py`: هر فیلد با مقدار نشان‌دار، در `load()` و در هشت نقطهٔ ورود (ربات، `check-config`، `add-lawyer`، `backup`، `retention`، `restore`، healthcheck، `alembic upgrade head`) | همه گذشت. همین آزمون نشت `migrations/env.py` را یافت (`input_value=...`) که در `ed13a80` رفع شد |
+| ۱۱ | سنجش نقش و مالکیت در service | `tests/test_service_access.py` (ENG-63): هر تابع عمومی service با هر نقش و یک OWNER غیرفعال | پیش از اصلاح ۲۰ تابع شکست خوردند؛ پس از `e4dc162`، ۱۰۹ آزمون گذشت |
+| ۱۲ | گیت production برای `PRIVACY` | `tests/test_startup_and_health.py` | تا hash متن در `fa.LEGAL_REVIEW` ثبت نشود production شروع نمی‌شود؛ با تغییر متن دوباره بسته می‌شود (`589d195`) |
+
+### بازبینی `verifier`
+
+یک بار روی `a144117`، با سه بررسی خواستهٔ مالک: سنجش نقش در service، باز شدن دست‌کم یک فایل و یک شرح پرونده با کلیدی جدا از پشتیبان، و نوشته نشدن متن آشکار روی دیسک. verifier در نسخهٔ جدای خودش `make check` (`492 passed, 1 skipped`) و پشتیبان‌گیری و بازیابی واقعی را اجرا کرد. نتیجه: چهار P1 (S6-V1 تا V4) و چهارده P2. بررسی ۱ گذشت؛ بررسی ۲ و ۳ شکست خوردند (V1، V2، V5). همهٔ P1ها با آزمون رفع شدند (`4bb8381`، `9087b75`، `01f2e54`) و چند P2 هم (`9087b75`، `e1af5bb`). verifier فقط همین اصلاح‌ها را روی `01f2e54` دوباره سنجید: V1 تا V5 و V7 تأیید شد، بی P0 یا P1 تازه، با سه P2 تازه (V19 تا V21). فهرست کامل با وضعیت هر یافته: `docs/backlog.md`، «برش ۶».
+
+### وضعیت معیارها
+
+| AC | وضعیت | مدرک |
+|---|---|---|
+| AC-18 | build از clone تازه PASS؛ تحویل BLOCKED | ردیف ۳ و ۴. مخزن هنوز remote ندارد؛ push یا `git bundle` با تأیید مالک (`docs/handover.md`) |
+| AC-20 | سازوکار PASS؛ بیرون از سرور BLOCKED | ردیف ۵ تا ۸ و `tests/test_backup.py`. جای پشتیبان بیرون از سرور (`OD_D10`) و بازیابی روی رایانهٔ دیگر (`OD_D11`) با مالک است؛ بازیابی واقعی در clone دوم روی همین رایانه اجرا شد |
+| AC-22 | اسناد PASS؛ تحویل NOT_TESTED | README، `docs/admin-guide.md`، runbookها و `docs/handover.md` هست و فرمان‌هایشان در ردیف ۴ تا ۶ اجرا شد. walkthrough و «تحویل ثبت‌شده» جلسهٔ تحویل با مالک است |
+| AC-03 | PASS (خودکار) | `test_every_slice6_screen_has_a_way_out`: پنل پشتیبان → صفحهٔ کارکنان → منوی اصلی، و دکمهٔ هر دو هشدار، و `/menu` |
+
+### آزمون دستی برش ۶ در تلگرام (به‌عهدهٔ مالک)
+
+پیش‌نیاز: پیش‌نیاز برش ۵؛ در `.env`: `BACKUP_PUBLIC_KEY` (با `backup-keygen` روی رایانهٔ خودتان ساخته شود).
+
+| # | گام | نتیجهٔ مورد انتظار | AC |
+|---|---|---|---|
+| ۱ | مالک: `/staff` → «پشتیبان‌گیری» | آخرین پشتیبان موفق (یا «هنوز ساخته نشده است») و آخرین آزمون بازیابی | AC-20 |
+| ۲ | `make backup`، سپس دوباره صفحهٔ گام ۱ | پشتیبان تازه با تاریخ، اندازه و شمار ردیف و فایل | AC-20 |
+| ۳ | `make restore-test BACKUP=… KEY_FILE=…` پس از ثبت دست‌کم یک درخواست با مدرک | «restore test: ok»؛ صفحهٔ گام ۱ «درست بود» | AC-20 |
+| ۴ | با حساب وکیل همان دکمه | در صفحهٔ کارکنان وکیل دکمهٔ «پشتیبان‌گیری» نیست | AC-04 |
+| ۵ | یک حساب مراجع در یک دقیقه پیام‌ها و کلیک‌های بسیار بفرستد | یک بار «پیام‌ها یا کلیک‌های شما پشت سر هم رسیده است…»، بعد سکوت تا پایان دقیقه | — |
+| ۶ | ربات را به یک گروه اضافه کنید | ربات بی هیچ پیامی بیرون می‌رود | — |
+| ۷ | در هر صفحهٔ تازه `/menu` | منوی اصلی | AC-03 |
