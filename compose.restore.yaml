@@ -23,10 +23,12 @@ services:
 
   restore:
     image: ${INTAKE_PROJECT:?}:local
-    # The server's settings, for DATA_ENCRYPTION_KEY only: the restore must prove the
-    # documents open with the key the server uses. Everything else is set below.
-    env_file: .env
+    # Only the data key from the server's .env (Compose reads it for ${...}): the restore
+    # must prove the stored values open with the key the server uses. No BOT_TOKEN, proxy
+    # or offline-copy password enters this environment (verifier slice 6, V7).
     environment:
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?DATA_ENCRYPTION_KEY is not set in .env}
+      DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-1}
       APP_ENV: development
       DATABASE_HOST: restore-db
       DATABASE_USER: app

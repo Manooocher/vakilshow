@@ -136,12 +136,47 @@ def test_the_restore_environment_mounts_nothing_of_the_bots() -> None:
     assert "internal: true" in RESTORE.split("\nnetworks:\n", 1)[1]
 
 
+def test_the_restore_environment_gets_the_data_key_and_no_other_secret() -> None:
+    """Verifier slice 6, V7: the whole .env (BOT_TOKEN, proxy, offline-copy password) used to
+    be loaded into the restore container."""
+    assert "env_file" not in RESTORE
+    names = set(re.findall(r"^      ([A-Z_]+):", RESTORE, re.MULTILINE))
+    assert names == {
+        "DATA_ENCRYPTION_KEY", "DATA_ENCRYPTION_KEY_ID", "APP_ENV", "DATABASE_HOST",
+        "DATABASE_USER", "DATABASE_NAME", "POSTGRES_PASSWORD", "FILES_DIR", "UPLOADS_DIR",
+        "BACKUP_DIR", "BACKUP_PRIVATE_KEY", "POSTGRES_USER", "POSTGRES_DB",
+    }  # fmt: skip
+
+
+def main_services() -> dict[str, str]:
+    body = MAIN.split("\nservices:\n", 1)[1].split("\nvolumes:\n")[0].split("\nnetworks:\n")[0]
+    parts = [s for s in re.split(r"^  (?=[a-z-]+:\n)", body, flags=re.MULTILINE) if s.strip()]
+    return {s.split(":", 1)[0]: s for s in parts}
+
+
+def test_every_service_of_the_app_image_can_build_it() -> None:
+    """On a new machine `./compose run --rm --no-deps bot ...` (README first run, the real
+    restore) must build the image, not try to pull a local name (verifier slice 6, V3/V4)."""
+    services = main_services()
+    users = [name for name, s in services.items() if "image: ${INTAKE_PROJECT:?}:local" in s]
+    assert set(users) == {"migrate", "bot"}
+    for name in users:
+        assert "build: *app-build" in services[name], name
+    assert "x-app-build: &app-build\n  context: .\n  target: runtime\n" in MAIN
+
+
+def test_the_bot_keeps_tmp_in_memory() -> None:
+    """Backups spool the plaintext dump and a real restore unpacks it under /tmp of a bot
+    container: tmpfs, so it never reaches the disk (verifier slice 6, V5)."""
+    assert re.search(r"\n    tmpfs:\n      - /tmp\n", main_services()["bot"])
+
+
 def test_make_and_the_guides_go_through_the_wrapper() -> None:
     makefile = (ROOT / "Makefile").read_text()
     assert "COMPOSE ?= ./compose\n" in makefile
     assert "RESTORE ?= ./compose --restore\n" in makefile
     assert "docker compose" not in makefile
-    guides = [ROOT / "README.md", ROOT / "docs" / "admin-guide.md"]
+    guides = [ROOT / "README.md", ROOT / "docs" / "admin-guide.md", ROOT / ".env.example"]
     guides += sorted((ROOT / "docs" / "runbooks").glob("*.md"))
     command = re.compile(r"docker compose (?:-|run|up|down|ps|exec|restart|logs|stop|start|build)")
     for guide in guides:

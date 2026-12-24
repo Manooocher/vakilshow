@@ -1,6 +1,12 @@
 # The project name comes from ./compose (one per checkout; see that script).
 name: ${INTAKE_PROJECT:?use ./compose or make in the checkout, not docker compose directly}
 
+# migrate and bot share one image. Both can build it, so a first `./compose run ... bot`
+# on a new machine builds instead of trying to pull a local name (verifier slice 6, V3/V4).
+x-app-build: &app-build
+  context: .
+  target: runtime
+
 x-db-env: &db-env
   DATABASE_USER: app
   DATABASE_NAME: app
@@ -23,9 +29,7 @@ services:
     restart: unless-stopped
 
   migrate:
-    build:
-      context: .
-      target: runtime
+    build: *app-build
     image: ${INTAKE_PROJECT:?}:local
     environment:
       <<: *db-env
@@ -37,7 +41,12 @@ services:
     restart: "no"
 
   bot:
+    build: *app-build
     image: ${INTAKE_PROJECT:?}:local
+    # In memory: the plaintext database dump of a backup (past 64 MB) and of a real restore
+    # never reaches the disk (verifier slice 6, V5). Tmpfs pages can still be swapped out.
+    tmpfs:
+      - /tmp
     logging:
       driver: json-file
       options:
