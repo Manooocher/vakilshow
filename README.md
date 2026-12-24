@@ -21,11 +21,18 @@ Everything runs in containers: PostgreSQL 18.7 and the bot (Python 3.14, aiogram
 polling). Images are pinned by digest in `Dockerfile` and `compose.yaml`; Python
 dependencies are locked in `uv.lock`.
 
+Run Compose through `./compose` (or `make`), never `docker compose` directly. The script gives
+each checkout a Compose project of its own, kept in `.compose-project` (not in git), so a
+second clone or the restore test can never stop, replace or share the volumes of this
+checkout's containers. A copied folder refuses to run until its `.compose-project` is deleted;
+a moved folder needs its new path written after the tab in that file, or it would start with
+empty volumes. Plain `docker compose` stops with an error that says so.
+
 ## First run
 
 ```
 cp .env.example .env          # then fill in BOT_TOKEN, OWNER_TELEGRAM_ID, DATA_ENCRYPTION_KEY
-docker compose run --rm --no-deps bot python -m app.cli generate-key   # a DATA_ENCRYPTION_KEY
+./compose run --rm --no-deps bot python -m app.cli generate-key   # a DATA_ENCRYPTION_KEY
 make migrate                  # builds the image and creates the tables
 make up                       # starts the database and the bot
 make logs
@@ -37,7 +44,7 @@ document can be opened, here or in a backup.
 
 Before production (`APP_ENV=production`), run:
 ```
-docker compose run --rm bot python -m app.cli check-config
+./compose run --rm bot python -m app.cli check-config
 ```
 It lists what still blocks production: owner texts marked `TODO_OWNER`, sample lawyers and
 files, the development database password, retention periods, the offline copy password and
@@ -58,7 +65,7 @@ the backup key. The bot refuses to start in production while any remain.
 | `make restore-test BACKUP=… KEY_FILE=…` | restore a backup into an empty, isolated environment and check it |
 | `make audit` | known vulnerabilities in the locked dependencies (needs internet) |
 
-Server commands: `docker compose run --rm bot python -m app.cli --help` (add-file,
+Server commands: `./compose run --rm bot python -m app.cli --help` (add-file,
 add-lawyer, add-licence, set-service, retention, export-open-cases, backups).
 
 ## Tests

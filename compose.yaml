@@ -1,4 +1,5 @@
-name: intake-bot
+# The project name comes from ./compose (one per checkout; see that script).
+name: ${INTAKE_PROJECT:?use ./compose or make in the checkout, not docker compose directly}
 
 x-db-env: &db-env
   DATABASE_USER: app
@@ -25,7 +26,7 @@ services:
     build:
       context: .
       target: runtime
-    image: intake-bot:local
+    image: ${INTAKE_PROJECT:?}:local
     environment:
       <<: *db-env
       DATABASE_HOST: db
@@ -36,7 +37,7 @@ services:
     restart: "no"
 
   bot:
-    image: intake-bot:local
+    image: ${INTAKE_PROJECT:?}:local
     logging:
       driver: json-file
       options:
@@ -85,7 +86,7 @@ services:
     build:
       context: .
       target: dev
-    image: intake-bot:dev
+    image: ${INTAKE_PROJECT:?}:dev
     working_dir: /app
     volumes:
       - .:/app

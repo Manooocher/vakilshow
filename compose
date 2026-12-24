@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# docker compose for this checkout, under a Compose project name of its own.
+#
+# Every checkout (the server's folder, a second clone, a copy) gets its own project, so its
+# containers, volumes, networks and images never mix with another checkout's: `down` in a
+# second clone cannot stop, replace or remove this one's. The restore test runs as a project
+# of its own beside it (<name>-restore). The name is kept, with the folder it belongs to, in
+# .compose-project, which git does not track.
+#
+#   ./compose <docker compose arguments>            the bot, its database and the tests
+#   ./compose --restore <docker compose arguments>  the restore test's empty environment
+#   ./compose --name                                print this checkout's project name
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+pin="$here/.compose-project"
+
+if [[ ! -e $pin ]]; then
+    hash="$(printf '%s' "$here" | sha256sum | cut -c1-10)"
+    printf 'intake-bot-%s\t%s\n' "$hash" "$here" >"$pin"
+fi
+name="" owner=""
+IFS=$'\t' read -r name owner <"$pin" || true
+
+if [[ ! $name =~ ^[a-z0-9][a-z0-9_-]{0,50}$ ]]; then
+    echo "compose: .compose-project must start with a project name (a-z, 0-9, - and _)" >&2
+    exit 2
+fi
+if [[ $owner != "$here" ]]; then
+    cat >&2 <<EOF
+compose: .compose-project holds the project of another folder:
+    $owner
+If this folder was moved from there, write this folder's path after the tab in .compose-project.
+If this folder is a copy, delete .compose-project here: the copy then gets a project of its own.
+EOF
+    exit 2
+fi
+
+# A project name from the environment would override the one above.
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE
+export INTAKE_PROJECT="$name"
+cd "$here"
+case "${1:-}" in
+--name) echo "$name" ;;
+--restore)
+    shift
+    exec docker compose -f compose.restore.yaml "$@"
+    ;;
+*) exec docker compose "$@" ;;
+esac

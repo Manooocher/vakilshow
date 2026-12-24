@@ -1,8 +1,9 @@
 # The restore test (AC-20): an empty environment, apart from the running bot, where a backup
 # is restored and checked. Nothing here persists: the database and the folders are in memory
 # and disappear with `make restore-test`'s final `down`, so no volume is created or removed.
-# Use it through `make restore-test` (docs/runbooks/backup-restore.md).
-name: intake-bot-restore
+# Use it through `make restore-test` (docs/runbooks/backup-restore.md). Its project name is the
+# checkout's own (./compose) plus -restore, so it shares nothing with the bot's project.
+name: ${INTAKE_PROJECT:?use ./compose or make in the checkout, not docker compose directly}-restore
 
 services:
   restore-db:
@@ -21,7 +22,7 @@ services:
       retries: 30
 
   restore:
-    image: intake-bot:local
+    image: ${INTAKE_PROJECT:?}:local
     # The server's settings, for DATA_ENCRYPTION_KEY only: the restore must prove the
     # documents open with the key the server uses. Everything else is set below.
     env_file: .env

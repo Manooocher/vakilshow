@@ -19,7 +19,7 @@
 
 1. روی رایانه‌ای که به آن اعتماد دارید (یا روی سرور، به شرط آنکه کلید خصوصی بلافاصله از آن برداشته شود):
    ```
-   docker compose run --rm --no-deps bot python -m app.cli backup-keygen
+   ./compose run --rm --no-deps bot python -m app.cli backup-keygen
    ```
    دو خط چاپ می‌شود: `vkb-public-…` و `vkb-secret-…`.
 2. خط `vkb-public-…` را در `.env` سرور بگذارید: `BACKUP_PUBLIC_KEY=vkb-public-…`.
@@ -42,7 +42,7 @@
 | علت در پیام | یعنی | چه کنید |
 |---|---|---|
 | کلید پشتیبان‌گیری تعیین نشده است | `BACKUP_PUBLIC_KEY` در `.env` نیست | «راه‌اندازی» را انجام دهید |
-| خواندن پایگاه داده ناموفق بود | `pg_dump` نتوانست بخواند | `docker compose ps`؛ پایگاه داده باید `healthy` باشد. `docker compose logs db` |
+| خواندن پایگاه داده ناموفق بود | `pg_dump` نتوانست بخواند | `./compose ps`؛ پایگاه داده باید `healthy` باشد. `./compose logs db` |
 | خواندن فایل‌ها ناموفق بود | فایلی در volume بارگذاری‌ها خوانده نشد | دسترسی‌ها و سلامت دیسک را بررسی کنید |
 | جای خالی دیسک کافی نبود | دیسک پر است | `df -h`؛ پشتیبان‌های کپی‌شده به بیرون را از سرور پاک کنید یا دیسک را بزرگ کنید |
 | خطای دیگر | چیز دیگری | `make backup` را دستی اجرا کنید و خروجی را ببینید (فقط نام رویدادها و شماره‌ها چاپ می‌شود) |
@@ -90,11 +90,11 @@ restore test: ok (report: restore-reports/backup-….vkb.json)
 ## بازیابی واقعی (سرور از دست رفته)
 
 1. سرور تازه آماده کنید، مخزن را clone کنید و `.env` را بسازید. **`DATA_ENCRYPTION_KEY` باید همان کلید قبلی باشد.**
-2. پایگاه داده را بالا بیاورید، بی آنکه ربات شروع شود: `docker compose up -d db`. migrate را اجرا نکنید؛ پشتیبان جدول‌ها را خودش دارد.
+2. پایگاه داده را بالا بیاورید، بی آنکه ربات شروع شود: `./compose up -d db`. migrate را اجرا نکنید؛ پشتیبان جدول‌ها را خودش دارد.
 3. پشتیبان را از جای بیرون از سرور به سرور تازه بیاورید و بازیابی را در همین محیط خالی اجرا کنید:
    ```
    export BACKUP_PRIVATE_KEY="$(cat /path/to/private-key-file)"
-   docker compose run --rm --no-deps -T -e BACKUP_PRIVATE_KEY bot python -m app.cli restore --from - < backup-….vkb
+   ./compose run --rm --no-deps -T -e BACKUP_PRIVATE_KEY bot python -m app.cli restore --from - < backup-….vkb
    ```
    فرمان فقط در پایگاه دادهٔ خالی و پوشه‌های خالی کار می‌کند و همان بررسی‌های آزمون را انجام می‌دهد.
 4. `make migrate`، سپس `make up`. در ربات صفحهٔ پشتیبان‌گیری و چند پرونده را ببینید.

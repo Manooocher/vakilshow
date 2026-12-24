@@ -46,17 +46,17 @@
 
 ## کارهایی که فقط روی سرور ممکن است
 
-همهٔ فرمان‌ها با این آغاز می‌شوند: `docker compose run --rm bot python -m app.cli`.
+همهٔ فرمان‌ها با این آغاز می‌شوند: `./compose run --rm bot python -m app.cli`. فرمان‌ها را در پوشهٔ ربات بزنید و همیشه با `./compose` یا `make`، نه `docker compose`: این اسکریپت به هر پوشه نام جدایی در Docker می‌دهد تا یک نسخهٔ دوم از مخزن یا آزمون بازیابی هرگز ربات و داده‌های اصلی را متوقف نکند یا با آن‌ها قاطی نشود. اگر پوشهٔ ربات را جابه‌جا کردید، `README.md` می‌گوید چه کنید.
 
 **افزودن وکیل:**
 ```
-docker compose run --rm bot python -m app.cli add-lawyer --name "نام وکیل" --licence-number "شمارهٔ پروانه" --issuer "مرجع صدور" --valid-until 1406/12/29
+./compose run --rm bot python -m app.cli add-lawyer --name "نام وکیل" --licence-number "شمارهٔ پروانه" --issuer "مرجع صدور" --valid-until 1406/12/29
 ```
 پروانه «در انتظار تأیید» ثبت می‌شود. سپس در ربات: «وکیل‌ها و خدمت‌ها» ← وکیل ← «تأیید پروانه»، و پس از آن «لینک دعوت برای این وکیل». لینک را خودتان برای وکیل بفرستید. فقط شما پروانه را تأیید می‌کنید، پس پیش از آن اصل پروانه و اعتبارش را بررسی کنید.
 
 **تعریف یا تغییر خدمت:**
 ```
-docker compose run --rm bot python -m app.cli set-service --code contract-review --provider-id 1 --title "…" --description "…" --out-of-scope "…" --documents "…"
+./compose run --rm bot python -m app.cli set-service --code contract-review --provider-id 1 --title "…" --description "…" --out-of-scope "…" --documents "…"
 ```
 خدمت غیرفعال ساخته می‌شود. در ربات فعالش کنید؛ فقط وقتی فعال می‌شود که وکیلش پروانهٔ تأییدشده و معتبر داشته باشد. اگر وکیل خدمت را عوض کنید، خدمت غیرفعال می‌شود تا دوباره فعالش کنید.
 
@@ -64,7 +64,7 @@ docker compose run --rm bot python -m app.cli set-service --code contract-review
 
 **افزودن فایل رایگان:** فایل روی سرور باید برای همه خواندنی باشد (`chmod 644`). آن را فقط برای همین فرمان به container بدهید:
 ```
-docker compose run --rm -v /path/on/server/guide.pdf:/tmp/guide.pdf:ro bot python -m app.cli add-file --code guide --title "…" --description "…" /tmp/guide.pdf
+./compose run --rm -v /path/on/server/guide.pdf:/tmp/guide.pdf:ro bot python -m app.cli add-file --code guide --title "…" --description "…" /tmp/guide.pdf
 ```
 ربات قیمت، شمارهٔ کارت یا دستور پرداخت نشان نمی‌دهد.
 
@@ -78,7 +78,7 @@ docker compose run --rm -v /path/on/server/guide.pdf:/tmp/guide.pdf:ro bot pytho
 
 **پاک‌سازی دستی:** `retention --dry-run` فقط می‌شمارد. پاک‌سازی واقعی را ربات هر روز خودش انجام می‌دهد.
 
-**راه‌اندازی، توقف و گزارش‌ها:** `make up`، `make down`، `make logs`. `make down` داده‌ها را نگه می‌دارد. هرگز `docker compose down -v` نزنید؛ همهٔ داده‌ها را پاک می‌کند.
+**راه‌اندازی، توقف و گزارش‌ها:** `make up`، `make down`، `make logs`. `make down` داده‌ها را نگه می‌دارد. هرگز `./compose down -v` نزنید؛ همهٔ داده‌ها را پاک می‌کند.
 
 ## متن‌ها
 

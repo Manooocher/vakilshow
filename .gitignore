@@ -1,4 +1,5 @@
 .env
+.compose-project
 secrets/
 .claude/settings.local.json
 __pycache__/

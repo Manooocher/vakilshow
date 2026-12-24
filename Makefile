@@ -1,7 +1,8 @@
 SHELL := /bin/bash
-COMPOSE ?= docker compose
-# The restore test's own empty environment (compose.restore.yaml).
-RESTORE ?= docker compose -f compose.restore.yaml
+# ./compose gives this checkout a Compose project of its own (see the script).
+COMPOSE ?= ./compose
+# The restore test's own empty environment (compose.restore.yaml), a separate project.
+RESTORE ?= ./compose --restore
 TEST_RUN := $(COMPOSE) --profile test run --rm --build --user $(shell id -u):$(shell id -g) test
 
 .PHONY: help up down logs ps migrate seed check test fmt lock env-check \
