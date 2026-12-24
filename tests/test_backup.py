@@ -33,7 +33,7 @@ from app.backup.crypto import (
     load_public_key,
 )
 from app.config import Settings, StorageSettings
-from app.crypto import decode_key, generate_key
+from app.crypto import Cipher, decode_key, generate_key
 from app.db import create_engine
 from app.models import Attachment, BackupRun, Base, ServiceRequest
 from app.services import heartbeat
@@ -41,6 +41,7 @@ from app.storage import FileStorage
 from tests.case_helpers import OTHER_CUSTOMER, submitted
 from tests.conftest import MakeFile, MakeService
 from tests.harness import FakeTelegram
+from tests.sealed_data import every_sealed_kind
 
 KEYS = generate_keypair()
 SECRET, PUBLIC = KEYS
@@ -108,7 +109,19 @@ async def back_up(
     return outcome
 
 
-@pytest.mark.usefixtures("data")
+@pytest_asyncio.fixture
+async def every_kind(
+    data: None,
+    tg: FakeTelegram,
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cipher: Cipher,
+) -> None:
+    """On top of `data`: every kind of encrypted value the restore check opens."""
+    await every_sealed_kind(tg, session, sessionmaker, cipher)
+
+
+@pytest.mark.usefixtures("every_kind")
 async def test_restore_into_an_empty_environment_matches(
     settings: Settings,
     engine: AsyncEngine,
@@ -121,7 +134,7 @@ async def test_restore_into_an_empty_environment_matches(
     before = await counts(engine)
     files_before = checksums(source.uploads_dir)
     free_before = checksums(source.files_dir)
-    assert len(files_before) == 2
+    assert len(files_before) >= 3  # two requests' documents and a result file
     assert len(free_before) == 1
 
     path = source.backup_dir / outcome.file_name
@@ -153,13 +166,16 @@ async def test_restore_into_an_empty_environment_matches(
     assert after == before
     assert sum(after.values()) == outcome.records
     assert after["attachments"] >= 2
-    assert after["service_requests"] == 2
+    assert after["service_requests"] == 3
     assert checksums(target.uploads_dir) == files_before
     assert checksums(target.files_dir) == free_before
-    assert report.decrypted == 2
-    # Both case descriptions and every other encrypted value opened (the owner's check 2).
-    assert report.sealed[archive.CASE_TEXT] == 2
-    assert report.sealed["document name"] == 2
+    assert report.decrypted == len(files_before)
+    # Every kind of encrypted value was in the backup and opened (the owner's check 2;
+    # verifier slice 6, V20): a kind the data lacks, or one that does not open, fails here.
+    kinds = [label for label, _, _, _ in archive.SEALED]
+    assert set(report.sealed) == set(kinds)
+    assert [k for k in kinds if report.sealed[k] < 1] == []
+    assert report.sealed[archive.CASE_TEXT] == 3
     assert report.orphans == 0
     assert report.missing_at_backup == []
 

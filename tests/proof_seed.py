@@ -3,7 +3,9 @@
 Not a test (pytest does not collect it). It drives the bot's own conversations, as the
 tests do, against whatever database and folders the settings name, so the proof backs up
 data made the same way people make it: requests with documents and photos, a support
-ticket per person, a free file. Every name and text is invented.
+ticket per person, a free file, and one more whole case and two people part-way, so every
+kind of encrypted value is there for the restore check to open (tests/sealed_data.py).
+Every name and text is invented.
 
     python -m tests.proof_seed [PEOPLE]
 """
@@ -24,6 +26,7 @@ from app.texts import fa
 from tests.conftest import LAWYER_TG, OWNER_TG, PDF_BYTES, get_staff
 from tests.form_helpers import JPEG_BYTES, PNG_BYTES, fill_to_documents, press
 from tests.harness import FakeTelegram, RecordingSession
+from tests.sealed_data import every_sealed_kind
 
 FIRST_PERSON = 7_000_001
 
@@ -103,6 +106,10 @@ async def seed(people: int) -> None:
         await tg.send_text(person, f"پیام آزمایشی شمارهٔ {n} دربارهٔ کار با ربات.")
         await press(tg, person, fa.BTN_CONTINUE)
         await press(tg, person, fa.BTN_SEND_TICKET)
+    async with sessionmaker() as session:
+        await every_sealed_kind(
+            tg, session, sessionmaker, settings.cipher(), first_user=FIRST_PERSON + people
+        )
     await engine.dispose()
     print(f"seeded {people} people", file=sys.stderr)
 
