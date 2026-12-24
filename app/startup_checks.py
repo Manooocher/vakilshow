@@ -23,8 +23,26 @@ def texts_with_marker() -> list[str]:
     )
 
 
+def text_hash(name: str) -> str:
+    text = getattr(fa, name)
+    if not isinstance(text, str):
+        raise TypeError(f"fa.LEGAL_REVIEW names {name}, which is not a text")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def texts_awaiting_legal_review() -> list[str]:
+    """Texts whose current wording the owner has not approved (fa.LEGAL_REVIEW)."""
+    return sorted(
+        name for name, approved in fa.LEGAL_REVIEW.items() if approved != text_hash(name)
+    )
+
+
 async def production_problems(settings: CoreSettings, session: AsyncSession) -> list[str]:
     problems = [f"text {name} still contains {MARKER}" for name in texts_with_marker()]
+    problems += [
+        f"text {name} awaits the owner's legal review (fa.LEGAL_REVIEW; sha256 {text_hash(name)})"
+        for name in texts_awaiting_legal_review()
+    ]
     for title, description in await catalog.active_texts(session):
         if MARKER in title or MARKER in description:
             problems.append(f"an active free file still contains {MARKER}")

@@ -9,6 +9,14 @@ Rules (see CLAUDE.md, conversation design):
 Templates use str.format with named fields. Values are HTML-escaped by the caller.
 """
 
+# Texts that need the owner's legal review before production (BRIEF §28). Each name maps to
+# the SHA-256 of the exact text the owner approved, or None until then. Production refuses to
+# start while a hash is missing or no longer matches, so any later change to an approved text
+# needs a new review. To record an approval, `python -m app.cli check-config` prints the hash.
+LEGAL_REVIEW: dict[str, str | None] = {
+    "PRIVACY": None,  # TODO_OWNER: legal review not yet confirmed
+}
+
 # Buttons
 BTN_FILES = "فایل‌های رایگان"
 BTN_REQUEST = "درخواست بررسی قرارداد"

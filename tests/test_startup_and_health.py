@@ -16,7 +16,13 @@ from app.logging import JsonFormatter
 from app.models import ServiceHeartbeat
 from app.repositories import heartbeat as hb_repo
 from app.services import heartbeat
-from app.startup_checks import production_problems, texts_with_marker
+from app.startup_checks import (
+    production_problems,
+    text_hash,
+    texts_awaiting_legal_review,
+    texts_with_marker,
+)
+from app.texts import fa
 from tests.conftest import MakeFile, MakeService
 from tests.harness import FakeTelegram
 
@@ -229,3 +235,37 @@ async def test_published_test_key_blocks_production(
     assert "the published test encryption key is in use" not in await production_problems(
         fresh, session
     )
+
+
+# Legal review gate (owner's request after slice 6): PRIVACY stays out of production until
+# the owner confirms its legal review, and any later change to it needs a new review.
+
+
+async def test_privacy_blocks_production_until_its_review_is_recorded(
+    settings: Settings, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert fa.LEGAL_REVIEW["PRIVACY"] is None
+    problems = await production_problems(settings, session)
+    assert any(p.startswith("text PRIVACY awaits the owner's legal review") for p in problems)
+
+    monkeypatch.setitem(fa.LEGAL_REVIEW, "PRIVACY", text_hash("PRIVACY"))
+    problems = await production_problems(settings, session)
+    assert not any("PRIVACY" in p for p in problems)
+
+    # The approved wording changes: the approval no longer covers it.
+    monkeypatch.setattr(fa, "PRIVACY", fa.PRIVACY + "\nیک جملهٔ تازه.")
+    assert "PRIVACY" in texts_awaiting_legal_review()
+
+
+async def test_production_start_is_refused_while_privacy_awaits_review(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    production = settings.model_copy(update={"app_env": "production"})
+    with caplog.at_level(logging.ERROR, logger="app.__main__"):
+        assert await entry.run(production) == 1
+    assert any("PRIVACY awaits the owner's legal review" in r.getMessage() for r in caplog.records)
+
+
+def test_every_text_under_review_exists() -> None:
+    for name in fa.LEGAL_REVIEW:
+        assert isinstance(getattr(fa, name), str), name
