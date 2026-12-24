@@ -32,9 +32,7 @@ def text_hash(name: str) -> str:
 
 def texts_awaiting_legal_review() -> list[str]:
     """Texts whose current wording the owner has not approved (fa.LEGAL_REVIEW)."""
-    return sorted(
-        name for name, approved in fa.LEGAL_REVIEW.items() if approved != text_hash(name)
-    )
+    return sorted(name for name, approved in fa.LEGAL_REVIEW.items() if approved != text_hash(name))
 
 
 async def production_problems(settings: CoreSettings, session: AsyncSession) -> list[str]:

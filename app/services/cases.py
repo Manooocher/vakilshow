@@ -276,7 +276,7 @@ class Cases:
         self, session: AsyncSession, member: StaffMember, request: ServiceRequest
     ) -> frozenset[str]:
         lawyer = await staff_service.is_lawyer_of(session, member, request)
-        owner = member.role == "OWNER"
+        owner = staff_service.is_owner(member)
         return frozenset(
             action
             for action, statuses in ALLOWED_FROM.items()
@@ -435,6 +435,20 @@ class Cases:
     async def log_view(
         self, session: AsyncSession, member: StaffMember, attachment_id: int, result: str
     ) -> None:
+        """Record how sending a document that document() allowed went. A member who may not
+        see it (no longer, or never) is recorded as denied, whatever the caller reports."""
+        attachment = await repo.attachment(session, attachment_id)
+        request = (
+            None
+            if attachment is None or attachment.request_id is None
+            else await repo.get(session, attachment.request_id)
+        )
+        if (
+            request is None
+            or not staff_service.sees_cases(member)
+            or not await staff_service.can_see(session, member, request)
+        ):
+            result = "denied"
         await repo.log_document_access(session, attachment_id, member.id, result)
         await session.commit()
         log_event(

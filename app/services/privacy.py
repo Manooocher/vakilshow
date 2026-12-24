@@ -16,6 +16,7 @@ from app.logging import log_event
 from app.models import RetentionRun, ServiceRequest, StaffMember, User
 from app.repositories import privacy as repo
 from app.repositories import staff as staff_repo
+from app.services import staff as staff_service
 from app.services.cases import phone_context
 from app.services.customer_cases import CustomerCases
 from app.services.documents import DocumentStore
@@ -400,7 +401,7 @@ class Privacy:
     # The OWNER's panel and the access log
 
     async def panel(self, session: AsyncSession, member: StaffMember) -> PanelView | None:
-        if member.role != "OWNER":
+        if not staff_service.is_owner(member):
             await session.commit()
             return None
         last_copy = await repo.last_offline_copy(session, sent_only=True)
@@ -421,7 +422,7 @@ class Privacy:
         self, session: AsyncSession, member: StaffMember, request_id: int | None = None
     ) -> list[repo.AccessRow] | None:
         """The latest views, for the OWNER only. None for anyone else."""
-        if member.role != "OWNER":
+        if not staff_service.is_owner(member):
             await session.commit()
             log_event(logger, "access_log.denied", staff_id=member.id)
             return None
@@ -510,7 +511,11 @@ class Privacy:
         self, session: AsyncSession, member: StaffMember, request_id: int
     ) -> str | None:
         """The tracking code for «دسترسی‌ها به این پرونده»; OWNER only."""
-        request = None if member.role != "OWNER" else await session.get(ServiceRequest, request_id)
+        request = (
+            await session.get(ServiceRequest, request_id)
+            if staff_service.is_owner(member)
+            else None
+        )
         await session.commit()
         return None if request is None else request.tracking_code
 

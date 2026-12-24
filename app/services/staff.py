@@ -37,7 +37,10 @@ async def active(session: AsyncSession, user_id: int) -> StaffMember | None:
 # What a role may do (docs/ux/flows.md, برش ۳, role table).
 async def case_scope(session: AsyncSession, staff: StaffMember) -> set[int] | None:
     """Services whose cases this member sees: None for all (OWNER), else their own services
-    as the lawyer. OPERATOR, CONTENT_EDITOR and an ADMIN who is no lawyer see none."""
+    as the lawyer. OPERATOR, CONTENT_EDITOR, an ADMIN who is no lawyer and anyone
+    deactivated see none."""
+    if not staff.is_active:
+        return set()
     if staff.role == "OWNER":
         return None
     if staff.role != "ADMIN":
@@ -62,7 +65,12 @@ async def is_lawyer_of(session: AsyncSession, staff: StaffMember, request: Servi
 
 
 def sees_cases(staff: StaffMember) -> bool:
-    return staff.role in ("OWNER", "ADMIN")
+    return staff.is_active and staff.role in ("OWNER", "ADMIN")
+
+
+def is_owner(staff: StaffMember) -> bool:
+    """The OWNER, still active: a deactivated OWNER keeps the role name but no rights."""
+    return staff.role == "OWNER" and staff.is_active
 
 
 async def linked_member(session: AsyncSession, provider: Provider) -> StaffMember | None:
@@ -125,7 +133,7 @@ async def create_invite(
 ) -> Invite | None:
     """A one-time link for one person. Only the hash of the token is stored. None if the
     caller is not the OWNER, the role cannot be invited, or the lawyer is already linked."""
-    if owner.role != "OWNER" or role not in INVITABLE_ROLES:
+    if not is_owner(owner) or role not in INVITABLE_ROLES:
         return None
     if provider_id is not None:
         provider = await repo.provider(session, provider_id)
@@ -263,7 +271,7 @@ async def deactivate(
     """Remove a member's access. A lawyer's services stop taking requests in the same
     transaction. False if not allowed (not the OWNER, the OWNER themself, already gone)."""
     target = await repo.get(session, staff_id, lock=True)
-    if owner.role != "OWNER" or target is None or not target.is_active or target.role == "OWNER":
+    if not is_owner(owner) or target is None or not target.is_active or target.role == "OWNER":
         await session.commit()
         return False
     target.is_active = False

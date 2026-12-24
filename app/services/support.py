@@ -574,7 +574,7 @@ class Support:
 
     @staticmethod
     def sees_tickets(member: StaffMember) -> bool:
-        return member.role in (*SEES_ALL, "ADMIN")
+        return member.is_active and member.role in (*SEES_ALL, "ADMIN")
 
     @staticmethod
     async def can_see(session: AsyncSession, member: StaffMember, ticket: SupportTicket) -> bool:
@@ -612,6 +612,9 @@ class Support:
         return ticket
 
     async def overview(self, session: AsyncSession, member: StaffMember) -> StaffOverview:
+        if not self.sees_tickets(member):
+            await session.commit()
+            return StaffOverview(open=0, answered=0, mine=0)
         only = member.role not in SEES_ALL
         services = await self._lawyer_services(session, member)
 
@@ -899,6 +902,16 @@ class Support:
     async def log_view(
         self, session: AsyncSession, member: StaffMember, attachment_id: int, result: str
     ) -> None:
+        """Record how sending a file that file() allowed went. A member who may not see the
+        ticket (no longer, or never) is recorded as denied, whatever the caller reports."""
+        attachment = await cases_repo.attachment(session, attachment_id)
+        ticket = (
+            None
+            if attachment is None or attachment.ticket_id is None
+            else await repo.get(session, attachment.ticket_id)
+        )
+        if ticket is None or not await self.can_see(session, member, ticket):
+            result = "denied"
         await cases_repo.log_document_access(session, attachment_id, member.id, result)
         await session.commit()
         log_event(
