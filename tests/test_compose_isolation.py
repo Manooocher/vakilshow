@@ -127,10 +127,8 @@ def test_compose_files_take_their_names_from_the_wrapper() -> None:
 def test_the_restore_environment_mounts_nothing_of_the_bots() -> None:
     """No volume or bind mount: its database and folders are tmpfs, its network has no exit."""
     assert not re.search(r"^\s*volumes:", RESTORE, re.MULTILINE)
-    services = re.split(r"^  (?=[a-z-]+:\n)", RESTORE.split("\nservices:\n", 1)[1].split(
-        "\nnetworks:\n"
-    )[0], flags=re.MULTILINE)
-    services = [s for s in services if s.strip()]
+    body = RESTORE.split("\nservices:\n", 1)[1].split("\nnetworks:\n")[0]
+    services = [s for s in re.split(r"^  (?=[a-z-]+:\n)", body, flags=re.MULTILINE) if s.strip()]
     assert {s.split(":", 1)[0] for s in services} == {"restore-db", "restore"}
     for service in services:
         assert "tmpfs:" in service

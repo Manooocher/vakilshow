@@ -43,9 +43,9 @@ ANY_TEXT = {
     "database_name": "zqm22-name",
     "database_user": "zqm23-user",
     "postgres_password": "zqm24-password",
-    "files_dir": "/tmp/zqm25-files",
-    "uploads_dir": "/tmp/zqm26-uploads",
-    "backup_dir": "/tmp/zqm27-backups",
+    "files_dir": "/nonexistent/zqm25-files",
+    "uploads_dir": "/nonexistent/zqm26-uploads",
+    "backup_dir": "/nonexistent/zqm27-backups",
     "telegram_proxy_url": "http://user:zqm28-secret@10.0.0.1:8080",
     "backup_private_key": "zqm29-private-key",
 }
