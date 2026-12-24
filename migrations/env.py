@@ -3,7 +3,7 @@ import asyncio
 from alembic import context
 from sqlalchemy.engine import Connection
 
-from app.config import CoreSettings
+from app.config import CoreSettings, load
 from app.db import create_engine
 from app.models import Base
 
@@ -17,7 +17,8 @@ def _run(connection: Connection) -> None:
 
 
 async def _run_online() -> None:
-    engine = create_engine(CoreSettings())
+    # load() names a bad variable without its value; CoreSettings() would print it.
+    engine = create_engine(load(CoreSettings))
     async with engine.connect() as connection:
         await connection.run_sync(_run)
     await engine.dispose()
