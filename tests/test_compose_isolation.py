@@ -181,3 +181,24 @@ def test_make_and_the_guides_go_through_the_wrapper() -> None:
     command = re.compile(r"docker compose (?:-|run|up|down|ps|exec|restart|logs|stop|start|build)")
     for guide in guides:
         assert not command.search(guide.read_text()), guide.name
+
+
+def _target(makefile: str, name: str) -> str:
+    return makefile.split(f"\n{name}:", 1)[1].split("\n\n", 1)[0]
+
+
+def test_output_that_is_captured_never_starts_with_a_build() -> None:
+    """`compose run -T` builds a missing image and writes the build log to stdout: into a
+    backup copy or the restore stream. The image is built first, quietly. (Found in this
+    session's fresh-clone proof after V3/V4 gave the bot a build section.)"""
+    makefile = (ROOT / "Makefile").read_text()
+    for name in ("backup-copy", "restore-test"):
+        body = _target(makefile, name)
+        build = body.find("$(COMPOSE) build --quiet bot")
+        assert build != -1, name
+        assert build < body.find("$(COMPOSE) run"), name
+    first_run = (ROOT / "README.md").read_text().split("## First run", 1)[1]
+    assert first_run.find("make migrate") < first_run.find("./compose run"), "README first run"
+    runbook = (ROOT / "docs" / "runbooks" / "backup-restore.md").read_text()
+    real = runbook.split("## بازیابی واقعی", 1)[1]
+    assert real.find("./compose build bot") < real.find("./compose run"), "real restore"

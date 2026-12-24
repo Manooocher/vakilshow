@@ -55,6 +55,7 @@ backup-list: env-check
 # Copy one backup out of the server's volume into a file only you can read.
 backup-copy: env-check
 	@test -n "$(BACKUP)" -a -n "$(DEST)" || { echo "Usage: make backup-copy BACKUP=backup-YYYYMMDDTHHMMSSZ.vkb DEST=/path/file.vkb"; exit 2; }
+	@$(COMPOSE) build --quiet bot  # a build log must never land in the copy (stdout)
 	@set -o pipefail; umask 077; \
 	$(COMPOSE) run --rm -T bot python -m app.cli backup-read '$(BACKUP)' > '$(DEST).part' \
 	  && mv '$(DEST).part' '$(DEST)' && sha256sum '$(DEST)' \
@@ -65,6 +66,7 @@ backup-copy: env-check
 restore-test: env-check
 	@test -n "$(BACKUP)" || { echo "Usage: make restore-test BACKUP=backup-YYYYMMDDTHHMMSSZ.vkb KEY_FILE=/path/to/private-key"; exit 2; }
 	@test -r "$(KEY_FILE)" || { echo "KEY_FILE: the file with the private backup key is not readable"; exit 2; }
+	@$(COMPOSE) build --quiet bot  # nor in the backup stream; the restore uses this image too
 	@set -o pipefail; umask 077; mkdir -p restore-reports; \
 	export BACKUP_PRIVATE_KEY="$$(cat '$(KEY_FILE)')"; \
 	$(RESTORE) up -d --wait restore-db >/dev/null 2>&1; \

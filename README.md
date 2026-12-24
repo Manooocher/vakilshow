@@ -32,8 +32,8 @@ empty volumes. Plain `docker compose` stops with an error that says so.
 
 ```
 cp .env.example .env          # then fill in BOT_TOKEN, OWNER_TELEGRAM_ID, DATA_ENCRYPTION_KEY
-./compose run --rm --no-deps bot python -m app.cli generate-key   # a DATA_ENCRYPTION_KEY
 make migrate                  # builds the image and creates the tables
+./compose run --rm --no-deps bot python -m app.cli generate-key   # a DATA_ENCRYPTION_KEY
 make up                       # starts the database and the bot
 make logs
 ```
