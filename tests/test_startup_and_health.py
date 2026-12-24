@@ -237,33 +237,44 @@ async def test_published_test_key_blocks_production(
     )
 
 
-# Legal review gate (owner's request after slice 6): PRIVACY stays out of production until
-# the owner confirms its legal review, and any later change to it needs a new review.
+# Legal review gate (owner's requests after slice 6): these texts stay out of production
+# until the owner confirms their legal review, and any later change needs a new review.
+UNDER_REVIEW = ("PRIVACY", "PHONE_ASK", "DELETE_CONFIRM")
 
 
-async def test_privacy_blocks_production_until_its_review_is_recorded(
-    settings: Settings, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+def test_the_owner_named_texts_are_under_review() -> None:
+    assert set(UNDER_REVIEW) <= set(fa.LEGAL_REVIEW)
+
+
+@pytest.mark.parametrize("name", UNDER_REVIEW)
+async def test_a_text_blocks_production_until_its_review_is_recorded(
+    settings: Settings, session: AsyncSession, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    assert fa.LEGAL_REVIEW["PRIVACY"] is None
+    monkeypatch.setitem(fa.LEGAL_REVIEW, name, None)
     problems = await production_problems(settings, session)
-    assert any(p.startswith("text PRIVACY awaits the owner's legal review") for p in problems)
+    assert any(p.startswith(f"text {name} awaits the owner's legal review") for p in problems)
 
-    monkeypatch.setitem(fa.LEGAL_REVIEW, "PRIVACY", text_hash("PRIVACY"))
+    monkeypatch.setitem(fa.LEGAL_REVIEW, name, text_hash(name))
     problems = await production_problems(settings, session)
-    assert not any("PRIVACY" in p for p in problems)
+    assert not any(f"text {name} " in p for p in problems)
 
     # The approved wording changes: the approval no longer covers it.
-    monkeypatch.setattr(fa, "PRIVACY", fa.PRIVACY + "\nیک جملهٔ تازه.")
-    assert "PRIVACY" in texts_awaiting_legal_review()
+    monkeypatch.setattr(fa, name, getattr(fa, name) + "\nیک جملهٔ تازه.")
+    assert name in texts_awaiting_legal_review()
 
 
-async def test_production_start_is_refused_while_privacy_awaits_review(
-    settings: Settings, caplog: pytest.LogCaptureFixture
+async def test_production_start_is_refused_while_a_text_awaits_review(
+    settings: Settings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for name in UNDER_REVIEW:
+        monkeypatch.setitem(fa.LEGAL_REVIEW, name, None)
     production = settings.model_copy(update={"app_env": "production"})
     with caplog.at_level(logging.ERROR, logger="app.__main__"):
         assert await entry.run(production) == 1
-    assert any("PRIVACY awaits the owner's legal review" in r.getMessage() for r in caplog.records)
+    for name in UNDER_REVIEW:
+        assert any(
+            f"{name} awaits the owner's legal review" in r.getMessage() for r in caplog.records
+        ), name
 
 
 def test_every_text_under_review_exists() -> None:

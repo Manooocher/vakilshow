@@ -15,6 +15,8 @@ Templates use str.format with named fields. Values are HTML-escaped by the calle
 # needs a new review. To record an approval, `python -m app.cli check-config` prints the hash.
 LEGAL_REVIEW: dict[str, str | None] = {
     "PRIVACY": None,  # TODO_OWNER: legal review not yet confirmed
+    "PHONE_ASK": None,  # TODO_OWNER: the phone consent; legal review not yet confirmed
+    "DELETE_CONFIRM": None,  # TODO_OWNER: legal review not yet confirmed
 }
 
 # Buttons
